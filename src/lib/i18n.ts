@@ -121,9 +121,9 @@ const dict = {
     zh: '此站点受机器人检测（如 Cloudflare）保护，绕过失败。请稍等片刻后尝试「重试获取」。'
   },
   'feedError.httpError': {
-    ja: 'サーバーからHTTPエラー（{{code}}）が返されました。サイトが一時的にダウンしているか、URLが変更された可能性があります。',
-    en: 'The server returned HTTP error ({{code}}). The site may be temporarily down or the URL may have changed.',
-    zh: '服务器返回 HTTP 错误（{{code}}）。站点可能暂时不可用或 URL 已更改。'
+    ja: 'サーバーからHTTPエラー（${code}）が返されました。サイトが一時的にダウンしているか、URLが変更された可能性があります。',
+    en: 'The server returned HTTP error (${code}). The site may be temporarily down or the URL may have changed.',
+    zh: '服务器返回 HTTP 错误（${code}）。站点可能暂时不可用或 URL 已更改。'
   },
   'feedError.parseFailed': {
     ja: 'フィードのXMLを解析できませんでした。フィードの形式が壊れているか、RSS/Atom形式でない可能性があります。「RSSを再検出」で別のフィードソースを探すことができます。',
@@ -561,6 +561,8 @@ const dict = {
   'integration.column.mode': { ja: 'モード', en: 'Mode', zh: '模式'},
   'integration.column.provider': { ja: 'プロバイダー', en: 'Provider', zh: '提供商'},
   'integration.column.model': { ja: 'モデル', en: 'Model', zh: '模型'},
+  'integration.maxTokens': { ja: '最大出力トークン数', en: 'Max output tokens', zh: '最大输出 token 数'},
+  'integration.maxTokensDesc': { ja: '空欄でデフォルト値を使用。コンテキスト長が短いローカルLLMでは小さくしてください', en: 'Empty uses the default. Lower this for local LLMs with small context windows', zh: '留空使用默认值。上下文窗口较小的本地 LLM 请调低此值'},
   'integration.modeLLM': { ja: 'LLM', en: 'LLM', zh: 'LLM'},
   'integration.modeTranslateService': { ja: '翻訳サービス', en: 'Translation Service', zh: '翻译服务'},
   'integration.googleTranslateNote': {
@@ -850,6 +852,7 @@ const dict = {
   'ollama.baseUrlPlaceholder': { ja: 'http://localhost:11434', en: 'http://localhost:11434', zh: 'http://localhost:11434'},
   'ollama.baseUrlSaved': { ja: 'Ollama サーバー URL を保存しました', en: 'Ollama server URL saved', zh: 'Ollama 服务器 URL 已保存'},
   'ollama.testConnection': { ja: '接続テスト', en: 'Test Connection', zh: '测试连接'},
+  'ollama.testing': { ja: 'テスト中...', en: 'Testing...', zh: '测试中...'},
   'ollama.connected': { ja: '接続成功', en: 'Connected', zh: '已连接'},
   'ollama.connectionFailed': { ja: '接続失敗', en: 'Connection failed', zh: '连接失败'},
   'ollama.noModels': { ja: 'Ollama に接続できません', en: 'Cannot connect to Ollama', zh: '无法连接 Ollama'},
@@ -866,6 +869,7 @@ const dict = {
   'vllm.baseUrlPlaceholder': { ja: 'http://localhost:8000', en: 'http://localhost:8000', zh: 'http://localhost:8000'},
   'vllm.baseUrlSaved': { ja: 'vLLM サーバー URL を保存しました', en: 'vLLM server URL saved', zh: 'vLLM 服务器 URL 已保存'},
   'vllm.testConnection': { ja: '接続テスト', en: 'Test Connection', zh: '测试连接'},
+  'vllm.testing': { ja: 'テスト中...', en: 'Testing...', zh: '测试中...'},
   'vllm.connected': { ja: '接続成功', en: 'Connected', zh: '已连接'},
   'vllm.connectionFailed': { ja: '接続失敗', en: 'Connection failed', zh: '连接失败'},
   'vllm.noModels': { ja: 'vLLM に接続できません', en: 'Cannot connect to vLLM', zh: '无法连接 vLLM'},
@@ -907,6 +911,7 @@ const dict = {
   'chat.collapse': { ja: '縮小', en: 'Collapse', zh: '收起'},
   'chat.apiKey': { ja: 'API キー', en: 'API Key', zh: 'API 密钥'},
   'chat.apiKeyDesc': { ja: 'Anthropic API キーを設定', en: 'Set your Anthropic API key', zh: '设置 Anthropic API 密钥'},
+  'chat.apiKeyConfigured': { ja: '設定済み', en: 'Configured', zh: '已配置'},
   'chat.apiKeyNotSet': { ja: '未設定', en: 'Not set', zh: '未设置'},
   'chat.apiKeySaved': { ja: 'API キーを保存しました', en: 'API key saved', zh: 'API 密钥已保存'},
   'chat.apiKeyDeleted': { ja: 'API キーを削除しました', en: 'API key deleted', zh: 'API 密钥已删除'},

@@ -29,6 +29,7 @@ import {
   summarizeArticle,
   streamSummarizeArticle,
   translateArticle,
+  translateTitle,
   streamTranslateArticle,
 } from './ai.js'
 
@@ -60,16 +61,28 @@ describe('detectLanguage', () => {
     expect(detectLanguage(ja + en)).toBe('ja')
   })
 
-  it('returns "en" when CJK ratio is at boundary (<=10%)', () => {
-    // 10 CJK chars + 90 ASCII = 10% → not > 10% → "en"
-    const text = 'あ'.repeat(10) + 'a'.repeat(90)
+  it('returns "en" when kana ratio is at boundary (<=2%)', () => {
+    // 2 kana chars + 98 ASCII = 2% → not > 2% → "en"
+    const text = 'あ'.repeat(2) + 'a'.repeat(98)
     expect(detectLanguage(text)).toBe('en')
   })
 
-  it('returns "ja" when CJK ratio is just above 10%', () => {
-    // 11 CJK chars + 89 ASCII = 11% → > 10% → "ja"
-    const text = 'あ'.repeat(11) + 'a'.repeat(89)
+  it('returns "ja" when kana ratio is just above 2%', () => {
+    // 3 kana chars + 97 ASCII = 3% → > 2% → "ja"
+    const text = 'あ'.repeat(3) + 'a'.repeat(97)
     expect(detectLanguage(text)).toBe('ja')
+  })
+
+  it('returns "en" when CJK-only ratio is at boundary (<=10%)', () => {
+    // 10 CJK chars (no kana) + 90 ASCII = 10% → not > 10% → "en"
+    const text = '中'.repeat(10) + 'a'.repeat(90)
+    expect(detectLanguage(text)).toBe('en')
+  })
+
+  it('returns "zh" when CJK-only ratio is just above 10%', () => {
+    // 11 CJK chars (no kana) + 89 ASCII = 11% → > 10% → "zh"
+    const text = '中'.repeat(11) + 'a'.repeat(89)
+    expect(detectLanguage(text)).toBe('zh')
   })
 
   it('detects kanji-heavy text as Japanese', () => {
@@ -123,6 +136,30 @@ describe('summarizeArticle', () => {
   })
 
   it('sets maxTokens to 2048 for summarize', async () => {
+    mockCreateMessage.mockResolvedValue({ text: 'ok', inputTokens: 0, outputTokens: 0 })
+    await summarizeArticle('text')
+
+    const params = mockCreateMessage.mock.calls[0][0]
+    expect(params.maxTokens).toBe(2048)
+  })
+
+  it('uses summary.max_tokens override from settings', async () => {
+    mockGetSetting.mockImplementation((key: string) => {
+      if (key === 'summary.max_tokens') return '512'
+      return null
+    })
+    mockCreateMessage.mockResolvedValue({ text: 'ok', inputTokens: 0, outputTokens: 0 })
+    await summarizeArticle('text')
+
+    const params = mockCreateMessage.mock.calls[0][0]
+    expect(params.maxTokens).toBe(512)
+  })
+
+  it('falls back to default when summary.max_tokens is not a positive integer', async () => {
+    mockGetSetting.mockImplementation((key: string) => {
+      if (key === 'summary.max_tokens') return 'not-a-number'
+      return null
+    })
     mockCreateMessage.mockResolvedValue({ text: 'ok', inputTokens: 0, outputTokens: 0 })
     await summarizeArticle('text')
 
@@ -226,6 +263,18 @@ describe('translateArticle', () => {
     expect(params.maxTokens).toBe(16384)
   })
 
+  it('uses translate.max_tokens override from settings', async () => {
+    mockGetSetting.mockImplementation((key: string) => {
+      if (key === 'translate.max_tokens') return '4096'
+      return null
+    })
+    mockCreateMessage.mockResolvedValue({ text: 'ok', inputTokens: 0, outputTokens: 0 })
+    await translateArticle('text')
+
+    const params = mockCreateMessage.mock.calls[0][0]
+    expect(params.maxTokens).toBe(4096)
+  })
+
   it('uses translate-specific settings keys', async () => {
     mockGetSetting.mockImplementation((key: string) => {
       if (key === 'translate.model') return 'gpt-4.1'
@@ -250,5 +299,24 @@ describe('streamTranslateArticle', () => {
     expect(result.fullTextTranslated).toBe('ストリーム翻訳')
     expect(mockStreamMessage).toHaveBeenCalled()
     expect(mockCreateMessage).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// translateTitle
+// ---------------------------------------------------------------------------
+describe('translateTitle', () => {
+  it('uses a dedicated 256 maxTokens cap independent of translate.max_tokens', async () => {
+    mockGetSetting.mockImplementation((key: string) => {
+      if (key === 'translate.max_tokens') return '8192'
+      return null
+    })
+    mockCreateMessage.mockResolvedValue({ text: '  翻訳タイトル  ', inputTokens: 10, outputTokens: 6 })
+
+    const result = await translateTitle('Original Title')
+
+    expect(result).toBe('翻訳タイトル')
+    const params = mockCreateMessage.mock.calls[0][0]
+    expect(params.maxTokens).toBe(256)
   })
 })

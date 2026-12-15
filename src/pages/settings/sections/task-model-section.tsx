@@ -14,6 +14,7 @@ import {
 } from '../../../data/aiModels'
 import type { ModelGroup } from '../../../data/aiModels'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectLabel, SelectItem } from '@/components/ui/select'
+import { MaxTokensInput } from './max-tokens-input'
 import type { Settings } from '../../../hooks/use-settings'
 import type { TranslateFn } from '../../../lib/i18n'
 import { isMessageKey } from '../../../lib/i18n'
@@ -42,6 +43,9 @@ interface TaskConfig {
   setTitleAuto?: (v: 'on' | 'off') => void
   targetLangValue?: string | null
   setTargetLang?: (v: string) => void
+  maxTokensValue?: string
+  setMaxTokens?: (v: string) => void
+  defaultMaxTokens?: number
 }
 
 const SWR_KEY_OPTS = { revalidateOnFocus: false } as const
@@ -191,6 +195,9 @@ export function TaskModelSection({ settings, t, hiddenProviders }: { settings: S
       setAuto: setSummaryAuto,
       targetLangValue: settings.summaryTargetLang,
       setTargetLang: settings.setSummaryTargetLang,
+      maxTokensValue: settings.summaryMaxTokens || '',
+      setMaxTokens: settings.setSummaryMaxTokens,
+      defaultMaxTokens: 2048,
     },
     {
       labelKey: 'integration.task.translate',
@@ -213,13 +220,16 @@ export function TaskModelSection({ settings, t, hiddenProviders }: { settings: S
       setTitleAuto: setTranslateTitleAuto,
       targetLangValue: settings.translateTargetLang,
       setTargetLang: settings.setTranslateTargetLang,
+      maxTokensValue: settings.translateMaxTokens || '',
+      setMaxTokens: settings.setTranslateMaxTokens,
+      defaultMaxTokens: 16384,
     },
   ]
 
   // Show brief "Saved" feedback on any task provider/model change
   const [showSaved, setShowSaved] = useState(false)
-  const prevValues = useRef(tasks.map(t => `${t.providerValue}:${t.modelValue}`).join('|'))
-  const currentValues = tasks.map(t => `${t.providerValue}:${t.modelValue}`).join('|')
+  const prevValues = useRef(tasks.map(t => `${t.providerValue}:${t.modelValue}:${t.maxTokensValue ?? ''}`).join('|'))
+  const currentValues = tasks.map(t => `${t.providerValue}:${t.modelValue}:${t.maxTokensValue ?? ''}`).join('|')
   useEffect(() => {
     if (prevValues.current !== currentValues) {
       prevValues.current = currentValues
@@ -517,18 +527,28 @@ function TaskModelRow({
           <div className="text-xs text-error">{t('chat.apiKeyNotSet')}</div>
         )}
         {!currentIsTranslateService && (
-          <div>
-            <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted">{t('integration.column.model' as MessageKey)}</div>
-            <ModelSelect
-              provider={task.providerValue}
-              modelValue={task.modelValue}
-              setModel={task.setModel}
-              t={t}
-              customModels={customModels}
-              customProviders={customProviders}
-              customProvidersLoading={customProvidersLoading}
-            />
-          </div>
+          <>
+            <div>
+              <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted">{t('integration.column.model' as MessageKey)}</div>
+              <ModelSelect
+                provider={task.providerValue}
+                modelValue={task.modelValue}
+                setModel={task.setModel}
+                t={t}
+                customModels={customModels}
+                customProviders={customProviders}
+                customProvidersLoading={customProvidersLoading}
+              />
+            </div>
+            {task.setMaxTokens && (
+              <MaxTokensInput
+                value={task.maxTokensValue ?? ''}
+                defaultMaxTokens={task.defaultMaxTokens}
+                onChange={task.setMaxTokens}
+                t={t}
+              />
+            )}
+          </>
         )}
       </div>
     </section>

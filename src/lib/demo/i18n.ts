@@ -2,10 +2,10 @@ type Locale = 'ja' | 'en' | 'zh'
 
 const dict = {
   'demo.defaultUser': { ja: 'Demo User', en: 'Demo User', zh: 'Demo User' },
-  'demo.disabled': { ja: '演示模式下不可用', en: '演示模式下不可用', zh: '演示模式下不可用' },
-  'demo.aiDisabled': { ja: 'AI 功能需要自行部署', en: 'AI 功能需要自行部署', zh: 'AI 功能需要自行部署' },
-  'demo.sampleArticle': { ja: '示例文章', en: '示例文章', zh: '示例文章' },
-  'demo.sampleArticleBody': { ja: '这是为演示生成的示例文章。', en: '这是为演示生成的示例文章。', zh: '这是为演示生成的示例文章。' },
+  'demo.disabled': { ja: 'デモでは利用できません', en: 'Not available in demo', zh: '演示模式下不可用' },
+  'demo.aiDisabled': { ja: 'AI機能はセルフホスト版で利用できます', en: 'AI features require your own instance', zh: 'AI 功能需要自托管实例' },
+  'demo.sampleArticle': { ja: 'サンプル記事', en: 'Sample Article', zh: '示例文章' },
+  'demo.sampleArticleBody': { ja: 'これはデモ用のサンプル記事です。', en: 'This is a sample article generated for the demo.', zh: '这是为演示生成的示例文章。' },
   'demo.chatReply': {
     ja: 'こんにちは！これは Oksskolten のデモ版です。\n\nチャット機能では、記事の内容について AI に質問したり、要約を依頼したりできます。セルフホスト版では以下のプロバイダーが利用可能です：\n\n- **Anthropic** (Claude)\n- **Google** (Gemini)\n- **OpenAI** (GPT)\n\n`docker compose up` で簡単にセットアップできます。ぜひお試しください！',
     en: 'Hi there! This is a demo of Oksskolten.\n\nThe chat feature lets you ask AI questions about articles, request summaries, and explore your reading list conversationally. In the self-hosted version, you can connect:\n\n- **Anthropic** (Claude)\n- **Google** (Gemini)\n- **OpenAI** (GPT)\n\nGet started with `docker compose up`. Give it a try!',

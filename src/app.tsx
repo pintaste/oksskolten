@@ -57,7 +57,7 @@ function AppLayout() {
     if (langFromUrl) return langFromUrl
     const cached = localStorage.getItem('locale')
     if (cached === 'ja' || cached === 'en' || cached === 'zh') return cached
-    return navigator.language.startsWith('ja') ? 'ja' : 'en'
+    return navigator.language.startsWith('ja') ? 'ja' : navigator.language.startsWith('zh') ? 'zh' : 'en'
   })
 
   const setLocale = useCallback((l: Locale) => {

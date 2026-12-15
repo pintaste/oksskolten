@@ -57,12 +57,14 @@ const PREF_KEYS = [
   'chat.model',
   'summary.provider',
   'summary.model',
+  'summary.max_tokens',
   'summary.auto',
   'summary.target_lang',
   'translate.auto',
   'translate.title_auto',
   'translate.provider',
   'translate.model',
+  'translate.max_tokens',
   'translate.target_lang',
   'translate.source_lang',
   'ollama.base_url',
@@ -104,12 +106,14 @@ const PREF_ALLOWED: Record<PrefKey, string[] | null> = {
   'chat.model': null,
   'summary.provider': ['anthropic', 'gemini', 'openai', 'claude-code', 'ollama', 'vllm', 'deepseek', 'mimo', 'custom'],
   'summary.model': null,
+  'summary.max_tokens': null,
   'summary.auto': ['on', 'off'],
   'summary.target_lang': ['ja', 'en', 'zh'],
   'translate.auto': ['on', 'off'],
   'translate.title_auto': ['on', 'off'],
   'translate.provider': ['anthropic', 'gemini', 'openai', 'claude-code', 'ollama', 'vllm', 'google-translate', 'deepl', 'deepseek', 'mimo', 'custom'],
   'translate.model': null,
+  'translate.max_tokens': null,
   'translate.target_lang': ['ja', 'en', 'zh'],
   'translate.source_lang': ['ja', 'en', 'zh'],
   'ollama.base_url': null,
@@ -384,6 +388,14 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
         const parsed = z.coerce.number().int().min(1).max(9999).safeParse(value)
         if (!parsed.success) {
           reply.status(400).send({ error: `${key} must be a positive integer (1-9999)` })
+          return
+        }
+      }
+      // Validate AI max tokens: must be a positive integer
+      if (key === 'summary.max_tokens' || key === 'translate.max_tokens') {
+        const parsed = z.coerce.number().int().min(1).max(200000).safeParse(value)
+        if (!parsed.success) {
+          reply.status(400).send({ error: `${key} must be a positive integer (1-200000)` })
           return
         }
       }
