@@ -68,6 +68,31 @@ export function removeHtmlComments(element: Element): void {
   comments.forEach(c => c.remove())
 }
 
+const BLOCK_TAGS = new Set([
+  'div', 'section', 'article', 'main', 'aside', 'header', 'footer',
+  'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'ul', 'ol', 'li', 'dl', 'dt', 'dd',
+  'blockquote', 'pre', 'figure', 'figcaption',
+  'table', 'thead', 'tbody', 'tfoot', 'tr',
+  'details', 'summary', 'hr',
+])
+
+function collectDescendantsByTag(root: Element, lowerTag: string): Element[] {
+  const result: Element[] = []
+  const stack: Element[] = []
+  for (let child = root.lastElementChild; child !== null; child = child.previousElementSibling) {
+    stack.push(child)
+  }
+  while (stack.length > 0) {
+    const el = stack.pop()!
+    if (el.tagName.toLowerCase() === lowerTag) result.push(el)
+    for (let child = el.lastElementChild; child !== null; child = child.previousElementSibling) {
+      stack.push(child)
+    }
+  }
+  return result
+}
+
 /**
  * Simplified wrapper div flattening.
  * Handles two main cases:
@@ -75,17 +100,8 @@ export function removeHtmlComments(element: Element): void {
  *   2. div with a single child element → replace div with child
  */
 export function flattenWrapperElements(element: Element, doc: Document): void {
-  const BLOCK_TAGS = new Set([
-    'div', 'section', 'article', 'main', 'aside', 'header', 'footer',
-    'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-    'ul', 'ol', 'li', 'dl', 'dt', 'dd',
-    'blockquote', 'pre', 'figure', 'figcaption',
-    'table', 'thead', 'tbody', 'tfoot', 'tr',
-    'details', 'summary', 'hr',
-  ])
-
   // Process bottom-up to handle nested wrappers
-  const divs = Array.from(element.querySelectorAll('div'))
+  const divs = collectDescendantsByTag(element, 'div')
   // Reverse so we process deepest first
   divs.reverse()
 
@@ -132,70 +148,68 @@ export function stripUnwantedAttributes(
   element: Element,
   allowedAttributes: Set<string>,
 ): void {
-  const processElement = (el: Element) => {
-    // Skip SVG elements
+  const stack: Element[] = [element]
+  while (stack.length > 0) {
+    const el = stack.pop()!
+    // Skip SVG elements and their descendants
     const tag = el.tagName.toLowerCase()
-    if (tag === 'svg' || el.namespaceURI === 'http://www.w3.org/2000/svg') return
+    if (tag === 'svg' || el.namespaceURI === 'http://www.w3.org/2000/svg') continue
 
-    const attrs = Array.from(el.attributes)
-    for (const attr of attrs) {
-      if (!allowedAttributes.has(attr.name.toLowerCase())) {
-        el.removeAttribute(attr.name)
+    const attrs = el.attributes
+    for (let i = attrs.length - 1; i >= 0; i--) {
+      const name = attrs[i].name
+      if (!allowedAttributes.has(name.toLowerCase())) {
+        el.removeAttribute(name)
       }
     }
+    for (let child = el.lastElementChild; child !== null; child = child.previousElementSibling) {
+      stack.push(child)
+    }
   }
-
-  processElement(element)
-  element.querySelectorAll('*').forEach(el => {
-    processElement(el)
-  })
 }
 
 /**
- * Recursively remove empty elements.
- * Keeps elements in the allowed set (br, hr, img, etc.).
- * Re-runs until no more removals happen (parent may become empty after child removal).
+ * Recursively remove empty elements in a single O(N) bottom-up post-order pass.
+ * Keeps elements in the allowed set (br, hr, img, etc.) and any ancestor
+ * containing non-whitespace text or an allowed empty element.
  */
 export function removeEmptyElements(
   element: Element,
   allowedEmptyElements: Set<string>,
 ): void {
-  let keepRemoving = true
-  while (keepRemoving) {
-    keepRemoving = false
-    const allElements = Array.from(element.querySelectorAll('*'))
-
-    const toRemove = allElements.filter(el => {
-      const tag = el.tagName.toLowerCase()
-      if (allowedEmptyElements.has(tag)) return false
-
-      // Check if effectively empty
-      const hasOnlyWhitespace = (el.textContent || '').trim().length === 0
-      const hasAllowedChild = Array.from(el.querySelectorAll('*')).some(
-        child => allowedEmptyElements.has(child.tagName.toLowerCase()),
-      )
-
-      return hasOnlyWhitespace && !hasAllowedChild
-    })
-
-    if (toRemove.length > 0) {
-      toRemove.forEach(el => {
-        try {
-          el.remove()
-        } catch {
-          // Already removed as descendant
+  function prune(el: Element, isRoot: boolean): boolean {
+    let hasContent = false
+    for (let node = el.firstChild; node !== null; ) {
+      const next = node.nextSibling
+      if (node.nodeType === 3) {
+        if (node.nodeValue && node.nodeValue.trim().length > 0) {
+          hasContent = true
         }
-      })
-      keepRemoving = true
+      } else if (node.nodeType === 1) {
+        const childEl = node as Element
+        const childTag = childEl.tagName.toLowerCase()
+        if (allowedEmptyElements.has(childTag)) {
+          hasContent = true
+        } else if (prune(childEl, false)) {
+          hasContent = true
+        }
+      }
+      node = next
     }
+    if (!isRoot && !hasContent) {
+      el.remove()
+      return false
+    }
+    return hasContent
   }
+  prune(element, true)
 }
 
 /**
  * Limit consecutive <br> elements to a maximum of 2.
  */
 export function stripExtraBrElements(element: Element): void {
-  const brs = Array.from(element.querySelectorAll('br'))
+  const brs = collectDescendantsByTag(element, 'br')
 
   let consecutiveCount = 0
   let prevBr: Element | null = null

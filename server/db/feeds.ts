@@ -26,7 +26,7 @@ export function getFeeds(): FeedWithCounts[] {
 
 export function getFeedMetrics(feedId: number): { avg_content_length: number | null } | undefined {
   return getDb().prepare(`
-    SELECT AVG(LENGTH(full_text)) AS avg_content_length
+    SELECT AVG(full_text_len) AS avg_content_length
     FROM active_articles
     WHERE feed_id = ? AND full_text IS NOT NULL
   `).get(feedId) as { avg_content_length: number | null } | undefined

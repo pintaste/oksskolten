@@ -4,7 +4,7 @@ export { getFeeds, getFeedById, getFeedByUrl, getEnabledFeeds, ensureClipFeed, g
 export { getArticles, getArticleByUrl, getArticleById, getArticlesByIds, getArticlesNeedingRefresh, countStaleArticlesByFeed, markArticleSeen, markArticlesSeen, markArticlesUnseen, markAllSeenByFeed, markAllSeenGlobal, markAllUnseenByFeed, markAllUnseenGlobal, markArticleBookmarked, batchMarkBookmarked, clearAllBookmarks, getBookmarkCount, markArticleLiked, batchMarkLiked, clearAllLikes, getLikeCount, recordArticleRead, insertArticle, updateArticleContent, markArticleRefreshAttempted, getExistingArticleUrls, getRetryArticles, getRetryStats, searchArticles, getReadingStats, markImagesArchived, clearImagesArchived, deleteArticle, batchDeleteArticles, clearArticlesByFeed, clearAllHistory, updateScore, recalculateScores, getRetentionStats, purgeExpiredArticles, normalizeUrl } from './articles.js'
 export type { RetryStats } from './articles.js'
 export { getCategories, getCategoryById, createCategory, updateCategory, deleteCategory, markAllSeenByCategory, markAllUnseenByCategory } from './categories.js'
-export { getSetting, upsertSetting, deleteSetting, getOrCreateJwtSecret } from './settings.js'
+export { getSetting, getSettings, upsertSetting, deleteSetting, getOrCreateJwtSecret } from './settings.js'
 export { createConversation, getConversations, getConversationById, updateConversation, deleteConversation, clearAllConversations, batchDeleteConversations, insertChatMessage, getChatMessages, deleteChatMessage, replaceChatMessages } from './conversations.js'
 export { createApiKey, listApiKeys, deleteApiKey, validateApiKey } from './apiKeys.js'
 export type { ApiKey, ApiKeyCreated } from './apiKeys.js'

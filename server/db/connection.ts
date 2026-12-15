@@ -31,6 +31,9 @@ function openDb(dbUrl: string) {
     : new Database(dbUrl)
   if (!remote) {
     instance.pragma('journal_mode = WAL')
+    instance.pragma('synchronous = NORMAL')
+    instance.pragma('cache_size = -64000')
+    instance.pragma('temp_store = MEMORY')
     instance.pragma('busy_timeout = 5000')
   }
   instance.pragma('foreign_keys = ON')
@@ -59,12 +62,25 @@ export function shrinkMemory() {
 }
 
 let db = openDb(process.env.DATABASE_URL || `file:${dataPath('rss.db')}`)
+const stmtCache = new Map<string, Database.Statement<unknown[]>>()
+const STMT_CACHE_MAX = 256
+
+function prepareCached(sql: string): Database.Statement<unknown[]> {
+  let stmt = stmtCache.get(sql)
+  if (!stmt) {
+    stmt = db.prepare<unknown[]>(sql)
+    if (stmtCache.size >= STMT_CACHE_MAX) stmtCache.clear()
+    stmtCache.set(sql, stmt)
+  }
+  return stmt
+}
 
 export function getDb() {
   return db
 }
 
 export function _resetDb(dbPath = ':memory:') {
+  stmtCache.clear()
   db.close()
   db = openDb(dbPath)
 }
@@ -83,17 +99,17 @@ export function bindNamedParams(sql: string, params: Record<string, unknown>): {
 
 export function runNamed(sql: string, params: Record<string, unknown>) {
   const bound = bindNamedParams(sql, params)
-  return db.prepare(bound.sql).run(...bound.args)
+  return prepareCached(bound.sql).run(...bound.args)
 }
 
 export function getNamed<T>(sql: string, params: Record<string, unknown>) {
   const bound = bindNamedParams(sql, params)
-  return db.prepare(bound.sql).get(...bound.args) as T
+  return prepareCached(bound.sql).get(...bound.args) as T
 }
 
 export function allNamed<T>(sql: string, params: Record<string, unknown>) {
   const bound = bindNamedParams(sql, params)
-  return db.prepare(bound.sql).all(...bound.args) as T[]
+  return prepareCached(bound.sql).all(...bound.args) as T[]
 }
 
 // --- Migrations ---
@@ -115,11 +131,82 @@ function isIdempotentError(err: unknown): boolean {
  * Runs within the caller's transaction so a failure rolls back all
  * statements in the migration.
  */
+function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = []
+  let current = ''
+  let depth = 0
+  let i = 0
+  const n = sql.length
+
+  while (i < n) {
+    const ch = sql[i]
+    const next = i + 1 < n ? sql[i + 1] : ''
+
+    if (ch === '-' && next === '-') {
+      const end = sql.indexOf('\n', i + 2)
+      const sliceEnd = end === -1 ? n : end + 1
+      current += sql.slice(i, sliceEnd)
+      i = sliceEnd
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      const end = sql.indexOf('*/', i + 2)
+      const sliceEnd = end === -1 ? n : end + 2
+      current += sql.slice(i, sliceEnd)
+      i = sliceEnd
+      continue
+    }
+    if (ch === '\'' || ch === '"') {
+      const quote = ch
+      current += ch
+      i++
+      while (i < n) {
+        current += sql[i]
+        if (sql[i] === quote) {
+          if (i + 1 < n && sql[i + 1] === quote) {
+            current += sql[i + 1]
+            i += 2
+            continue
+          }
+          i++
+          break
+        }
+        i++
+      }
+      continue
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i + 1
+      while (j < n && /[A-Za-z0-9_]/.test(sql[j])) j++
+      const word = sql.slice(i, j)
+      const upper = word.toUpperCase()
+      if (upper === 'BEGIN' || upper === 'CASE') {
+        depth++
+      } else if (upper === 'END' && depth > 0) {
+        depth--
+      }
+      current += word
+      i = j
+      continue
+    }
+    if (ch === ';' && depth === 0) {
+      const trimmed = current.trim()
+      if (trimmed.length > 0) statements.push(trimmed)
+      current = ''
+      i++
+      continue
+    }
+    current += ch
+    i++
+  }
+
+  const tail = current.trim()
+  if (tail.length > 0) statements.push(tail)
+  return statements
+}
+
 function execSafe(sql: string, file: string) {
-  const statements = sql
-    .split(';')
-    .map(s => s.trim())
-    .filter(s => s.length > 0)
+  const statements = splitSqlStatements(sql)
   for (const stmt of statements) {
     try {
       db.exec(stmt)
@@ -181,6 +268,7 @@ export function runMigrations() {
         }
         db.prepare('INSERT INTO _migrations (name) VALUES (?)').run(file)
       })()
+      stmtCache.clear()
     } finally {
       if (!remote) db.pragma('foreign_keys = ON')
     }

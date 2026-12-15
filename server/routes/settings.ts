@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import {
   getSetting,
+  getSettings,
   upsertSetting,
   deleteSetting,
   getRetentionStats,
@@ -289,11 +290,7 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
   // --- Preferences endpoints ---
 
   api.get('/api/settings/preferences', async (_request, reply) => {
-    const result: Record<string, string | null> = {}
-    for (const key of PREF_KEYS) {
-      result[key] = getSetting(key) ?? null
-    }
-    reply.send(result)
+    reply.send(getSettings(PREF_KEYS))
   })
 
   const handlePrefsUpdate = async (request: FastifyRequest, reply: FastifyReply) => {

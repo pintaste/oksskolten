@@ -222,13 +222,28 @@ export async function archiveArticleImages(
  * Delete archived images for an article.
  */
 export function deleteArticleImages(articleId: number): number {
+  return deleteArticleImagesBatch([articleId])
+}
+
+/**
+ * Batch-delete archived images for multiple articles in a single O(F + P)
+ * directory scan instead of calling readdirSync once per article (O(P * F)).
+ */
+export function deleteArticleImagesBatch(articleIds: number[]): number {
+  if (articleIds.length === 0) return 0
   const imagesDir = getImagesDir()
   if (!fs.existsSync(imagesDir)) return 0
 
-  const prefix = `${articleId}_`
-  const files = fs.readdirSync(imagesDir).filter(f => f.startsWith(prefix))
-  for (const file of files) {
-    fs.unlinkSync(path.join(imagesDir, file))
+  const idSet = new Set(articleIds)
+  let deleted = 0
+  for (const file of fs.readdirSync(imagesDir)) {
+    const sep = file.indexOf('_')
+    if (sep <= 0) continue
+    const id = Number(file.slice(0, sep))
+    if (idSet.has(id)) {
+      fs.unlinkSync(path.join(imagesDir, file))
+      deleted++
+    }
   }
-  return files.length
+  return deleted
 }

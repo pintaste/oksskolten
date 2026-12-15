@@ -1,4 +1,3 @@
-import { JSDOM } from 'jsdom'
 import { logger } from '../../logger.js'
 
 const log = logger.child('cleaner')
@@ -833,26 +832,9 @@ export function buildPipelineConfig(config?: CleanerConfig): PipelineConfig {
 }
 
 // ---------------------------------------------------------------------------
-// Selector validation — run at module load to filter out invalid selectors.
-// Invalid selectors are skipped with a warning, never crash the pipeline.
+// Partial regex validation — fast regex check at module load without spawning
+// JSDOM instances (CSS selector validity is handled gracefully by removeBySelectors).
 // ---------------------------------------------------------------------------
-function validateSelectorsOnce(selectors: string[], label: string): string[] {
-  const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>')
-  const doc = dom.window.document
-  const valid: string[] = []
-
-  for (const sel of selectors) {
-    try {
-      doc.querySelectorAll(sel)
-      valid.push(sel)
-    } catch {
-      log.warn(`Invalid selector in ${label}, skipping: ${sel}`)
-    }
-  }
-
-  return valid
-}
-
 function validatePartialPatternsOnce(patterns: string[], label: string): string[] {
   const valid: string[] = []
 
@@ -866,20 +848,6 @@ function validatePartialPatternsOnce(patterns: string[], label: string): string[
   }
 
   return valid
-}
-
-// Validate at module load — mutate the exported arrays in place so all
-// consumers automatically use the validated versions.
-const validatedPre = validateSelectorsOnce(PRE_CLEAN_SELECTORS, 'PRE_CLEAN_SELECTORS')
-if (validatedPre.length !== PRE_CLEAN_SELECTORS.length) {
-  PRE_CLEAN_SELECTORS.length = 0
-  PRE_CLEAN_SELECTORS.push(...validatedPre)
-}
-
-const validatedPost = validateSelectorsOnce(POST_CLEAN_SELECTORS, 'POST_CLEAN_SELECTORS')
-if (validatedPost.length !== POST_CLEAN_SELECTORS.length) {
-  POST_CLEAN_SELECTORS.length = 0
-  POST_CLEAN_SELECTORS.push(...validatedPost)
 }
 
 const validatedPartial = validatePartialPatternsOnce(PARTIAL_SELECTORS, 'PARTIAL_SELECTORS')

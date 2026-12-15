@@ -89,6 +89,25 @@ export function measureTextLength(text: string): number {
   return text.replace(/\s+/g, ' ').trim().length
 }
 
+function countDescendantTag(root: Element, lowerTag: string, stopAt: number): number {
+  let count = 0
+  const stack: Element[] = []
+  for (let child = root.lastElementChild; child !== null; child = child.previousElementSibling) {
+    stack.push(child)
+  }
+  while (stack.length > 0) {
+    const el = stack.pop()!
+    if (el.tagName.toLowerCase() === lowerTag) {
+      count++
+      if (count >= stopAt) return count
+    }
+    for (let child = el.lastElementChild; child !== null; child = child.previousElementSibling) {
+      stack.push(child)
+    }
+  }
+  return count
+}
+
 /**
  * Calculate link density as ratio of link-text chars to total chars.
  * Language-independent — works equally well for CJK and Latin.
@@ -98,9 +117,19 @@ export function calculateLinkDensity(element: Element): number {
   if (totalLen === 0) return 0
 
   let linkTextLen = 0
-  element.querySelectorAll('a').forEach(a => {
-    linkTextLen += measureTextLength(a.textContent || '')
-  })
+  const stack: Element[] = []
+  for (let child = element.lastElementChild; child !== null; child = child.previousElementSibling) {
+    stack.push(child)
+  }
+  while (stack.length > 0) {
+    const el = stack.pop()!
+    if (el.tagName.toLowerCase() === 'a') {
+      linkTextLen += measureTextLength(el.textContent || '')
+    }
+    for (let child = el.lastElementChild; child !== null; child = child.previousElementSibling) {
+      stack.push(child)
+    }
+  }
 
   return linkTextLen / totalLen
 }
@@ -123,13 +152,14 @@ export function isLikelyContent(element: Element, indicators?: string[]): boolea
     if (className.includes(pattern) || id.includes(pattern)) return true
   }
 
-  // Check text volume + paragraph count
+  // Check text volume + paragraph count (short-circuit before DOM scan)
   const textLen = measureTextLength(element.textContent || '')
-  const paragraphs = element.querySelectorAll('p').length
-
-  if (textLen >= CONTENT_THRESHOLDS.minTextWithParagraphs && paragraphs >= 2) return true
+  if (textLen < CONTENT_THRESHOLDS.minTextWithOneParagraph) return false
   if (textLen >= CONTENT_THRESHOLDS.minTextAlone) return true
-  if (textLen >= CONTENT_THRESHOLDS.minTextWithOneParagraph && paragraphs >= 1) return true
+
+  const paragraphs = countDescendantTag(element, 'p', 2)
+  if (textLen >= CONTENT_THRESHOLDS.minTextWithParagraphs && paragraphs >= 2) return true
+  if (paragraphs >= 1) return true
 
   return false
 }
@@ -183,22 +213,33 @@ export function scoreNonContentBlock(
  */
 export function scoreAndRemoveNonContent(doc: Document, config?: ScoringConfig): void {
   const blockTags = config?.blockElements ?? BLOCK_ELEMENTS
+  const blockTagSet = new Set(blockTags.map(t => t.toLowerCase()))
   const thresholdOffset = config?.thresholdOffset ?? 0
   // Positive offset → harder to remove (score must be more negative)
   const threshold = 0 - thresholdOffset // e.g. offset=20 → only remove if score < -20
 
-  const selector = blockTags.join(',')
-  const elements = Array.from(doc.querySelectorAll(selector))
+  const elements: Element[] = []
+  const root = doc.documentElement
+  if (root) {
+    const stack: Element[] = [root]
+    while (stack.length > 0) {
+      const el = stack.pop()!
+      if (blockTagSet.has(el.tagName.toLowerCase())) elements.push(el)
+      for (let child = el.lastElementChild; child !== null; child = child.previousElementSibling) {
+        stack.push(child)
+      }
+    }
+  }
   const elementsToRemove = new Set<Element>()
 
   for (const element of elements) {
     // Skip if already marked for removal (ancestor was removed)
     if (elementsToRemove.has(element)) continue
 
-    // Skip if ancestor is already queued for removal
+    // Skip if ancestor is already queued for removal (O(depth) parent walk)
     let ancestorQueued = false
-    for (const queued of elementsToRemove) {
-      if (queued.contains(element)) {
+    for (let p = element.parentElement; p !== null; p = p.parentElement) {
+      if (elementsToRemove.has(p)) {
         ancestorQueued = true
         break
       }
@@ -234,58 +275,67 @@ export function scoreAndRemoveNonContent(doc: Document, config?: ScoringConfig):
  * adds class/id content indicator bonuses and nav indicator penalties.
  * Used to validate/supplement Readability results.
  */
+const CANDIDATE_TAGS = new Set(['div', 'section', 'article', 'main', 'td'])
+
 export function findBestContentBlock(doc: Document, config?: ScoringConfig): ContentBlock | null {
-  const elements = doc.querySelectorAll('div, section, article, main, td')
+  const root = doc.body
+  if (!root) return null
+
+  const ci = config?.contentIndicators ?? CONTENT_INDICATORS
+  const navIndicators = (config?.navigationIndicators ?? NAVIGATION_INDICATORS).map(s => s.toLowerCase())
+
   let best: ContentBlock | null = null
 
-  for (const el of elements) {
-    const tag = el.tagName.toLowerCase()
-    if (tag === 'body' || tag === 'html') continue
-
-    // Sum text inside <p> descendants
-    const paragraphs = el.querySelectorAll('p')
+  // Single bottom-up DFS computes descendant <p> text length without O(D*N) querySelectorAll('p')
+  function walk(el: Element): number {
     let pTextLen = 0
-    paragraphs.forEach(p => { pTextLen += measureTextLength(p.textContent || '') })
-    if (pTextLen < 1000) continue
-
-    const totalLen = measureTextLength(el.textContent || '')
-    if (totalLen === 0) continue
-
-    // Paragraph density
-    const pRatio = pTextLen / totalLen
-
-    // Link density (continuous penalty, not binary cutoff)
-    const linkDensity = calculateLinkDensity(el)
-    if (linkDensity > 0.4) continue // Skip high-link elements entirely
-
-    // Base score
-    let score = pTextLen * pRatio * (1 - linkDensity)
-
-    // Class/ID content indicator bonus
-    const className = (typeof el.className === 'string' ? el.className : '').toLowerCase()
-    const id = (el.id || '').toLowerCase()
-    const ci = config?.contentIndicators ?? CONTENT_INDICATORS
-    for (const pattern of ci) {
-      if (className.includes(pattern) || id.includes(pattern)) {
-        score *= 1.2 // 20% bonus per content indicator match
+    for (let child = el.firstElementChild; child !== null; child = child.nextElementSibling) {
+      const childTag = child.tagName.toLowerCase()
+      const childPLen = walk(child)
+      if (childTag === 'p') {
+        pTextLen += measureTextLength(child.textContent || '')
+      } else {
+        pTextLen += childPLen
       }
     }
 
-    // Navigation indicator penalty (check text content)
-    const text = (el.textContent || '').toLowerCase()
-    const navIndicators = config?.navigationIndicators ?? NAVIGATION_INDICATORS
-    let navCount = 0
-    for (const indicator of navIndicators) {
-      if (text.includes(indicator.toLowerCase())) navCount++
-    }
-    if (navCount > 2) {
-      score *= 0.5 // Heavy penalty for nav-heavy text
+    const tag = el.tagName.toLowerCase()
+    if (CANDIDATE_TAGS.has(tag) && pTextLen >= 1000) {
+      const rawText = el.textContent || ''
+      const totalLen = measureTextLength(rawText)
+      if (totalLen > 0) {
+        const pRatio = pTextLen / totalLen
+        const linkDensity = calculateLinkDensity(el)
+        if (linkDensity <= 0.4) {
+          let score = pTextLen * pRatio * (1 - linkDensity)
+
+          const className = (typeof el.className === 'string' ? el.className : '').toLowerCase()
+          const id = (el.id || '').toLowerCase()
+          for (const pattern of ci) {
+            if (className.includes(pattern) || id.includes(pattern)) {
+              score *= 1.2
+            }
+          }
+
+          const text = rawText.toLowerCase()
+          let navCount = 0
+          for (const indicator of navIndicators) {
+            if (text.includes(indicator)) navCount++
+          }
+          if (navCount > 2) {
+            score *= 0.5
+          }
+
+          if (!best || score > best.score) {
+            best = { el, score, pRatio }
+          }
+        }
+      }
     }
 
-    if (!best || score > best.score) {
-      best = { el, score, pRatio }
-    }
+    return pTextLen
   }
 
+  walk(root)
   return best
 }

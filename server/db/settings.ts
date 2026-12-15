@@ -9,6 +9,18 @@ export function getSetting(key: string): string | undefined {
   return row?.value
 }
 
+export function getSettings(keys: readonly string[]): Record<string, string | null> {
+  const result: Record<string, string | null> = {}
+  for (const key of keys) result[key] = null
+  if (keys.length === 0) return result
+  const placeholders = keys.map(() => '?').join(',')
+  const rows = getDb()
+    .prepare(`SELECT key, value FROM settings WHERE key IN (${placeholders})`)
+    .all(...keys) as { key: string; value: string }[]
+  for (const row of rows) result[row.key] = row.value
+  return result
+}
+
 export function upsertSetting(key: string, value: string): void {
   getDb().prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value)
 }

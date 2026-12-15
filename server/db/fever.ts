@@ -108,7 +108,9 @@ export function getFeverSavedItemIds(): number[] {
 }
 
 export function getFeverLastRefreshedOnTime(): number {
-  const row = getDb().prepare("SELECT CAST(strftime('%s', MAX(fetched_at)) AS INTEGER) AS ts FROM active_articles").get() as { ts: number | null }
+  const row = getDb().prepare(
+    "SELECT CAST(strftime('%s', MAX(fetched_at)) AS INTEGER) AS ts FROM articles WHERE purged_at IS NULL",
+  ).get() as { ts: number | null }
   return row.ts ?? 0
 }
 

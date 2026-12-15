@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { compareSync, hashSync } from 'bcryptjs'
+import { compare, hash } from 'bcryptjs'
 import { getDb, getSetting } from './db.js'
 
 const BCRYPT_ROUNDS = process.env.NODE_ENV === 'test' ? 4 : 12
@@ -54,7 +54,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       | { email: string; password_hash: string; token_version: number }
       | undefined
 
-    if (!user || !compareSync(body.password, user.password_hash)) {
+    if (!user || !(await compare(body.password, user.password_hash))) {
       return reply.status(401).send({ error: 'Invalid credentials' })
     }
 
@@ -98,7 +98,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     if (!body) return
 
     const db = getDb()
-    const passwordHash = hashSync(body.password, BCRYPT_ROUNDS)
+    const passwordHash = await hash(body.password, BCRYPT_ROUNDS)
     const result = db.prepare(
       'INSERT INTO users (email, password_hash) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)'
     ).run(body.email, passwordHash)
@@ -135,7 +135,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
     if (body.currentPassword) {
       // Change mode: verify current password
-      if (!compareSync(body.currentPassword, user.password_hash)) {
+      if (!(await compare(body.currentPassword, user.password_hash))) {
         return reply.status(401).send({ error: 'Current password is incorrect' })
       }
     } else {
@@ -147,7 +147,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
-    const newHash = hashSync(body.newPassword, BCRYPT_ROUNDS)
+    const newHash = await hash(body.newPassword, BCRYPT_ROUNDS)
     db.prepare("UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = datetime('now') WHERE email = ?").run(newHash, email)
 
     const updated = db.prepare('SELECT token_version FROM users WHERE email = ?').get(email) as { token_version: number }
@@ -176,7 +176,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply.status(401).send({ error: 'Unauthorized' })
     }
 
-    if (!compareSync(body.currentPassword, user.password_hash)) {
+    if (!(await compare(body.currentPassword, user.password_hash))) {
       return reply.status(401).send({ error: 'Current password is incorrect' })
     }
 

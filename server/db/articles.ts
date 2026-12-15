@@ -3,7 +3,7 @@ import type { Article, ArticleListItem, ArticleDetail } from './types.js'
 import type { MeiliArticleDoc } from '../search/client.js'
 import { syncArticleToSearch, deleteArticleFromSearch, deleteArticlesFromSearch, syncArticleScoreToSearch, syncArticleFiltersToSearch } from '../search/sync.js'
 import { RETRY_MAX_ATTEMPTS, RETRY_BATCH_LIMIT } from '../fetcher/util.js'
-import { deleteArticleImages } from '../fetcher/article-images.js'
+import { deleteArticleImagesBatch } from '../fetcher/article-images.js'
 import { logger } from '../logger.js'
 
 const log = logger.child('retention')
@@ -195,8 +195,8 @@ export function getArticles(opts: {
            a.title, a.url, a.published_at, a.lang, a.title_translated, a.summary, a.excerpt, a.og_image, a.seen_at, a.read_at, a.bookmarked_at, a.liked_at,
            a.score,
            (SELECT COUNT(*) FROM article_similarities WHERE article_id = a.id) AS similar_count,
-           CASE WHEN a.full_text IS NOT NULL AND LENGTH(a.full_text) > 200
-                THEN CAST((LENGTH(a.full_text) + 999) / 1000 AS INTEGER)
+           CASE WHEN a.full_text_len > 200
+                THEN CAST((a.full_text_len + 999) / 1000 AS INTEGER)
                 ELSE NULL END AS reading_time_mins
     FROM active_articles a
     JOIN feeds f ON a.feed_id = f.id
@@ -558,7 +558,7 @@ export function getArticlesNeedingRefresh(
     FROM articles
     WHERE feed_id = ?
       AND purged_at IS NULL
-      AND length(coalesce(trim(full_text), '')) < ?
+      AND full_text_trimmed_len < ?
       AND (last_refresh_attempt_at IS NULL OR datetime(last_refresh_attempt_at) < ${REFRESH_ATTEMPT_BACKOFF})
   `).all(feedId, minLength) as { id: number; url: string; full_text: string | null }[]
 }
@@ -577,7 +577,7 @@ export function countStaleArticlesByFeed(feedId: number, minLength: number): num
     FROM articles
     WHERE feed_id = ?
       AND purged_at IS NULL
-      AND length(coalesce(trim(full_text), '')) < ?
+      AND full_text_trimmed_len < ?
       AND (last_refresh_attempt_at IS NULL OR datetime(last_refresh_attempt_at) < ${REFRESH_ATTEMPT_BACKOFF})
   `).get(feedId, minLength) as { n: number }
   return row.n
@@ -920,16 +920,16 @@ export function purgeExpiredArticles(readDays: number, unreadDays: number): { pu
     const batch = allIds.slice(i, i + BATCH)
     const placeholders = batch.map(() => '?').join(',')
 
-    // Clean up archived images before the transaction (external I/O)
+    // Clean up archived images in a single directory scan before the transaction
     const articlesWithImages = db.prepare(
       `SELECT id FROM articles WHERE id IN (${placeholders}) AND images_archived_at IS NOT NULL`,
     ).all(...batch) as { id: number }[]
 
-    for (const { id } of articlesWithImages) {
+    if (articlesWithImages.length > 0) {
       try {
-        deleteArticleImages(id)
+        deleteArticleImagesBatch(articlesWithImages.map(r => r.id))
       } catch (err) {
-        log.warn(`Failed to delete images for article ${id}:`, err)
+        log.warn('Failed to batch-delete archived images:', err)
       }
     }
 

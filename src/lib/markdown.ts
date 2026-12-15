@@ -203,6 +203,15 @@ export function escapeNestedBrackets(md: string): string {
   return parts.join('')
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 export const markedInstance = new Marked(
   { gfm: true, breaks: true },
   markedHighlight({
@@ -212,7 +221,9 @@ export const markedInstance = new Marked(
       if (lang && hljs.getLanguage(lang)) {
         return hljs.highlight(code, { language: lang }).value
       }
-      return hljs.highlightAuto(code).value
+      // Avoid expensive highlightAuto across all 25 grammars on unlabeled fences;
+      // explicitly HTML-escape so generic syntax like Map<K, V> renders safely.
+      return escapeHtml(code)
     },
   }),
 )
