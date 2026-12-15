@@ -11,7 +11,7 @@ import {
 import type { AuthenticatorTransportFuture, RegistrationResponseJSON, AuthenticationResponseJSON } from '@simplewebauthn/server'
 import { z } from 'zod'
 import { getDb, getSetting, upsertSetting } from './db.js'
-import { requireAuth, getOrigin, getRpID, getCredentialCount } from './auth.js'
+import { requireAuth, requireWriteScope, getOrigin, getRpID, getCredentialCount } from './auth.js'
 import { isGitHubOAuthEnabled } from './oauthRoutes.js'
 import { TtlStore } from './lib/ttl-store.js'
 import { logger } from './logger.js'
@@ -154,7 +154,7 @@ export async function passkeyRoutes(app: FastifyInstance): Promise<void> {
   })
 
   // POST /api/auth/register/verify — requires auth
-  app.post('/api/auth/register/verify', { preHandler: [requireAuth] }, async (request, reply) => {
+  app.post('/api/auth/register/verify', { preHandler: [requireAuth, requireWriteScope] }, async (request, reply) => {
     const parsed = parseOrBadRequest(RegisterVerifyBody, request.body, reply)
     if (!parsed) return
     const body = parsed as RegistrationResponseJSON & typeof parsed
@@ -280,7 +280,7 @@ export async function passkeyRoutes(app: FastifyInstance): Promise<void> {
   })
 
   // DELETE /api/auth/passkeys/:id — requires auth
-  app.delete('/api/auth/passkeys/:id', { preHandler: [requireAuth] }, async (request, reply) => {
+  app.delete('/api/auth/passkeys/:id', { preHandler: [requireAuth, requireWriteScope] }, async (request, reply) => {
     const params = parseOrBadRequest(NumericIdParams, request.params, reply)
     if (!params) return
     const numId = params.id
@@ -306,7 +306,7 @@ export async function passkeyRoutes(app: FastifyInstance): Promise<void> {
   })
 
   // POST /api/auth/password/toggle — requires auth
-  app.post('/api/auth/password/toggle', { preHandler: [requireAuth] }, async (request, reply) => {
+  app.post('/api/auth/password/toggle', { preHandler: [requireAuth, requireWriteScope] }, async (request, reply) => {
     const body = parseOrBadRequest(PasswordToggleBody, request.body, reply)
     if (!body) return
     const wantEnabled = body.enabled

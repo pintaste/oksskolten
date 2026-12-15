@@ -311,7 +311,7 @@ export async function articleRoutes(api: FastifyInstance): Promise<void> {
   api.post('/api/articles/check-urls', { preHandler: [requireJson] }, async (request, reply) => {
     const body = parseOrBadRequest(CheckUrlsBody, request.body, reply)
     if (!body) return
-    const existing = getExistingArticleUrls(body.urls)
+    const existing = getExistingArticleUrls(body.urls, { activeOnly: true })
     reply.send({ existing: [...existing] })
   })
 
@@ -514,9 +514,9 @@ export async function articleRoutes(api: FastifyInstance): Promise<void> {
   api.post(
     '/api/articles/clear-feed/:feedId',
     async (request, reply) => {
-      const params = parseOrBadRequest(NumericIdParams, request.params, reply)
+      const params = parseOrBadRequest(z.object({ feedId: z.coerce.number().int().positive() }), request.params, reply)
       if (!params) return
-      clearArticlesByFeed(params.id)
+      clearArticlesByFeed(params.feedId)
       reply.send({ ok: true })
     },
   )

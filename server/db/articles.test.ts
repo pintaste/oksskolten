@@ -356,12 +356,11 @@ describe('getReadingStats', () => {
     expect(stats.total).toBe(1)
   })
 
-  it('returns zeros/nulls when no articles', () => {
+  it('returns zeros when no articles', () => {
     const stats = getReadingStats()
     expect(stats.total).toBe(0)
-    // SUM on empty set returns null in SQLite
-    expect(stats.read).toBeNull()
-    expect(stats.unread).toBeNull()
+    expect(stats.read).toBe(0)
+    expect(stats.unread).toBe(0)
     expect(stats.by_feed).toHaveLength(0)
   })
 })

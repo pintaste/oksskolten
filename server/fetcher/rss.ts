@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom'
 import type { Feed } from '../db.js'
 import { normalizeDate } from './util.js'
 import { fetchHtml, decodeResponse, USER_AGENT, DEFAULT_TIMEOUT, DISCOVERY_TIMEOUT, PROBE_TIMEOUT } from './http.js'
-import { safeFetch } from './ssrf.js'
+import { safeFetch, assertSafeUrl, isSsrfError } from './ssrf.js'
 import { fetchViaFlareSolverr } from './flaresolverr.js'
 import { parseHttpCacheInterval, parseRssTtl } from './schedule.js'
 import { cleanUrl } from './url-cleaner.js'
@@ -136,12 +136,22 @@ export async function fetchAndParseRss(feed: Feed, opts?: { skipCache?: boolean 
   let responseHeaders: Headers | null = null
 
   if (feed.requires_js_challenge) {
-    // Site requires JS challenge — go straight to FlareSolverr (no conditional request support)
+    // Site requires JS challenge — go straight to FlareSolverr (still enforce SSRF guard)
+    await assertSafeUrl(rssUrl)
     const flare = await fetchViaFlareSolverr(rssUrl)
     if (!flare) throw new Error('FlareSolverr failed')
     xml = extractRssFromFlareSolverr(flare.body)
   } else {
-    const isRssBridgeUrl = RSS_BRIDGE_URL && rssUrl.startsWith(RSS_BRIDGE_URL)
+    let isRssBridgeUrl = false
+    if (RSS_BRIDGE_URL) {
+      try {
+        const target = new URL(rssUrl)
+        const bridge = new URL(RSS_BRIDGE_URL)
+        isRssBridgeUrl = target.origin === bridge.origin && !target.username && !target.password
+      } catch {
+        isRssBridgeUrl = false
+      }
+    }
     if (isRssBridgeUrl) {
       // RSS Bridge internal URL: use plain fetch (no SSRF check needed)
       // Strip title_selector/content_selector — these are used by our own code,
@@ -206,6 +216,7 @@ export async function fetchAndParseRss(feed: Feed, opts?: { skipCache?: boolean 
           xml = await decodeResponse(res)
         }
       } catch (err) {
+        if (isSsrfError(err)) throw err
         if (isCssBridge) {
           const items = cleanItems(assignCssBridgePseudoDates(await fetchCssSelectorViaFlareSolverr(rssUrl), rssUrl))
           return { items, notModified: false, etag: null, lastModified: null, contentHash: null, httpCacheSeconds: null, rssTtlSeconds: null }
@@ -472,13 +483,13 @@ export async function discoverRssUrl(blogUrl: string, callbacks?: DiscoverCallba
 
     for (const candidateUrl of probeUrls) {
       try {
-        let probeRes = await fetch(candidateUrl, {
+        let probeRes = await safeFetch(candidateUrl, {
           method: 'HEAD',
           headers: { 'User-Agent': USER_AGENT },
           signal: AbortSignal.timeout(PROBE_TIMEOUT),
         })
         if (!probeRes.ok && probeRes.status === 405) {
-          probeRes = await fetch(candidateUrl, {
+          probeRes = await safeFetch(candidateUrl, {
             method: 'GET',
             headers: { 'User-Agent': USER_AGENT },
             signal: AbortSignal.timeout(PROBE_TIMEOUT),

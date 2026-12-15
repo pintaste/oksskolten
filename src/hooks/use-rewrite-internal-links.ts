@@ -38,9 +38,11 @@ export function useRewriteInternalLinks(
     )
     const anchors = doc.querySelectorAll('a[href]')
 
-    // Collect same-domain links: canonical URL (origin+pathname) → elements
-    const candidates = new Map<string, HTMLAnchorElement[]>()
+    // Collect same-domain links: canonical URL (origin+pathname) → elements + preserved suffix
+    const candidates = new Map<string, Array<{ el: HTMLAnchorElement; suffix: string }>>()
     for (const a of anchors as NodeListOf<HTMLAnchorElement>) {
+      const rawHref = a.getAttribute('href') || ''
+      if (rawHref.startsWith('#')) continue // preserve in-page TOC / footnote anchors
       try {
         const resolved = new URL(a.href) // already resolved by <base>
         if (
@@ -48,8 +50,9 @@ export function useRewriteInternalLinks(
           (resolved.protocol === 'http:' || resolved.protocol === 'https:')
         ) {
           const canonical = resolved.origin + resolved.pathname
+          const suffix = resolved.search + resolved.hash
           if (!candidates.has(canonical)) candidates.set(canonical, [])
-          candidates.get(canonical)!.push(a as HTMLAnchorElement)
+          candidates.get(canonical)!.push({ el: a as HTMLAnchorElement, suffix })
         }
       } catch {
         // malformed — skip
@@ -75,11 +78,11 @@ export function useRewriteInternalLinks(
         if (controller.signal.aborted) return
 
         const existingSet = new Set(data.existing)
-        for (const [canonical, elements] of candidates) {
+        for (const [canonical, entries] of candidates) {
           if (existingSet.has(canonical)) {
             const internalPath = articleUrlToPath(canonical)
-            for (const el of elements) {
-              el.setAttribute('href', internalPath)
+            for (const { el, suffix } of entries) {
+              el.setAttribute('href', internalPath + suffix)
               el.setAttribute('data-internal-link', 'true')
             }
           }

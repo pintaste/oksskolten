@@ -11,6 +11,8 @@ const { mockSafeFetch, mockFetchViaFlareSolverr } = vi.hoisted(() => ({
 
 vi.mock('./ssrf.js', () => ({
   safeFetch: (...args: unknown[]) => mockSafeFetch(...args),
+  assertSafeUrl: vi.fn().mockResolvedValue(undefined),
+  isSsrfError: (err: unknown) => err instanceof Error && err.message.startsWith('Blocked URL:'),
 }))
 
 vi.mock('./flaresolverr.js', () => ({

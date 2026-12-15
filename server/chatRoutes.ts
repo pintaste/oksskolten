@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import type { Message, TextBlock } from './chat/types.js'
-import { requireAuth, requireJson } from './auth.js'
+import { requireAuth, requireWriteScope, requireJson } from './auth.js'
 import { startSSE } from './lib/sse.js'
 import { StringIdParams, parseOrBadRequest } from './lib/validation.js'
 
@@ -46,6 +46,7 @@ const CONVERSATION_TITLE_MAX_LENGTH = 50
 export function registerChatApi(app: FastifyInstance): void {
   app.register(async function chatRoutes(api) {
     api.addHook('preHandler', requireAuth)
+    api.addHook('preHandler', requireWriteScope)
 
     // --- POST /api/chat — SSE streaming chat ---
     api.post('/api/chat', { preHandler: [requireJson] }, async (request, reply) => {

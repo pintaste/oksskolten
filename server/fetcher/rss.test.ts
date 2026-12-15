@@ -9,6 +9,8 @@ import { fetchAndParseRss, discoverRssUrl, RateLimitError } from './rss.js'
 const mockSafeFetch = vi.fn()
 vi.mock('./ssrf.js', () => ({
   safeFetch: (...args: unknown[]) => mockSafeFetch(...args),
+  assertSafeUrl: vi.fn().mockResolvedValue(undefined),
+  isSsrfError: (err: unknown) => err instanceof Error && err.message.startsWith('Blocked URL:'),
 }))
 
 // Controllable feedsmith mock — set feedsmithShouldFail = true to force fast-xml-parser fallback
@@ -595,19 +597,12 @@ describe('discoverRssUrl', () => {
   })
 
   it('falls back to path probing when no link tag found', async () => {
-    // Page has no feed link
-    mockSafeFetch.mockResolvedValueOnce(mockResponse(HTML_NO_FEED, true, 200, 'text/html'))
-
-    const globalFetch = vi.fn()
-    // Probe /feed → 404, /feed.xml → 200 with xml content-type
-    globalFetch
+    // Page has no feed link, then probe /feed → 404, /feed.xml → 200 xml, then feed title fetch
+    mockSafeFetch
+      .mockResolvedValueOnce(mockResponse(HTML_NO_FEED, true, 200, 'text/html'))
       .mockResolvedValueOnce(mockResponse('', false, 404))  // HEAD /feed
       .mockResolvedValueOnce(mockResponse('', true, 200, 'application/xml'))  // HEAD /feed.xml
-
-    vi.stubGlobal('fetch', globalFetch)
-
-    // Feed title fetch
-    mockSafeFetch.mockResolvedValueOnce(mockResponse(RSS_XML))
+      .mockResolvedValueOnce(mockResponse(RSS_XML))
 
     const result = await discoverRssUrl('https://example.com')
 
@@ -615,31 +610,23 @@ describe('discoverRssUrl', () => {
   })
 
   it('retries with GET on 405 during path probing', async () => {
-    mockSafeFetch.mockResolvedValueOnce(mockResponse(HTML_NO_FEED, true, 200, 'text/html'))
-
-    const globalFetch = vi.fn()
-    // HEAD /feed → 405, GET /feed → 200 xml
-    globalFetch
-      .mockResolvedValueOnce(mockResponse('', false, 405))  // HEAD
+    mockSafeFetch
+      .mockResolvedValueOnce(mockResponse(HTML_NO_FEED, true, 200, 'text/html'))
+      .mockResolvedValueOnce(mockResponse('', false, 405))  // HEAD /feed
       .mockResolvedValueOnce(mockResponse('', true, 200, 'application/xml'))  // GET fallback
-
-    vi.stubGlobal('fetch', globalFetch)
-
-    mockSafeFetch.mockResolvedValueOnce(mockResponse(RSS_XML))
+      .mockResolvedValueOnce(mockResponse(RSS_XML))
 
     const result = await discoverRssUrl('https://example.com')
 
     expect(result.rssUrl).toBe('https://example.com/feed')
-    expect(globalFetch).toHaveBeenCalledTimes(2)
-    expect(globalFetch.mock.calls[0][1].method).toBe('HEAD')
-    expect(globalFetch.mock.calls[1][1].method).toBe('GET')
+    expect(mockSafeFetch.mock.calls[1][1].method).toBe('HEAD')
+    expect(mockSafeFetch.mock.calls[2][1].method).toBe('GET')
   })
 
   it('returns null rssUrl when nothing found', async () => {
-    mockSafeFetch.mockResolvedValueOnce(mockResponse(HTML_NO_FEED, true, 200, 'text/html'))
-
-    const globalFetch = vi.fn().mockResolvedValue(mockResponse('', false, 404))
-    vi.stubGlobal('fetch', globalFetch)
+    mockSafeFetch
+      .mockResolvedValueOnce(mockResponse(HTML_NO_FEED, true, 200, 'text/html'))
+      .mockResolvedValue(mockResponse('', false, 404))
 
     const result = await discoverRssUrl('https://example.com')
 
@@ -648,9 +635,9 @@ describe('discoverRssUrl', () => {
   })
 
   it('returns page title even when feed discovery fails', async () => {
-    mockSafeFetch.mockResolvedValueOnce(mockResponse(HTML_NO_FEED, true, 200, 'text/html'))
-    const globalFetch = vi.fn().mockResolvedValue(mockResponse('', false, 404))
-    vi.stubGlobal('fetch', globalFetch)
+    mockSafeFetch
+      .mockResolvedValueOnce(mockResponse(HTML_NO_FEED, true, 200, 'text/html'))
+      .mockResolvedValue(mockResponse('', false, 404))
 
     const result = await discoverRssUrl('https://example.com')
 

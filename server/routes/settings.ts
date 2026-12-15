@@ -21,7 +21,7 @@ import {
   API_KEY_PREFIX,
   isCustomProviderId,
 } from '../providers/llm/custom.js'
-import { assertSafeUrl } from '../fetcher/ssrf.js'
+import { assertSafeUrl, safeFetch } from '../fetcher/ssrf.js'
 import { extractByDotPath } from '../fetcher/article-images.js'
 import { getMonthlyUsage } from '../providers/translate/google-translate.js'
 import { getDeeplMonthlyUsage } from '../providers/translate/deepl.js'
@@ -306,13 +306,12 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
       return
     }
 
-    let updated = false
+    const writes: Array<{ key: PrefKey; value: string | null }> = []
     for (const key of PREF_KEYS) {
       if (body[key] === undefined) continue
       const value = String(body[key])
       if (value === '') {
-        deleteSetting(key)
-        updated = true
+        writes.push({ key, value: null })
         continue
       }
       // Custom validation for keybindings JSON
@@ -339,47 +338,20 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
           reply.status(400).send({ error: 'Invalid keybindings: must be valid JSON' })
           return
         }
-        upsertSetting(key, value)
-        updated = true
+        writes.push({ key, value })
         continue
       }
       const allowed = PREF_ALLOWED[key]
       if (key.endsWith('.provider') && allowed) {
-        if (!allowed.includes(value) && isCustomProviderIdValue(value)) {
-          if (!getCustomProviderConfig(value)) {
-            reply.status(400).send({ error: `Invalid value for ${key}` })
-            return
-          }
-        } else if (!allowed.includes(value) && key === 'translate.provider' && !value.startsWith('google-translate') && !value.startsWith('deepl')) {
-          // keep legacy behavior for translate providers; this branch remains strict for known providers
-          reply.status(400).send({ error: `Invalid value for ${key}` })
-          return
-        } else if (!allowed.includes(value) && !isCustomProviderIdValue(value)) {
-          reply.status(400).send({ error: `Invalid value for ${key}` })
-          return
-        }
-      }
-      if (allowed && !allowed.includes(value)) {
-        // Skip static model list check when provider is ollama or vllm (dynamic models)
-        const modelKeyPair = PROVIDER_MODEL_PAIRS.find(p => p.modelKey === key)
-      if (modelKeyPair) {
-          const provider = body[modelKeyPair.providerKey] !== undefined
-            ? String(body[modelKeyPair.providerKey])
-            : getSetting(modelKeyPair.providerKey)
-          if (
-            provider === 'ollama'
-            || provider === 'vllm'
-            || provider === 'deepseek'
-            || provider === 'mimo'
-            || provider === 'custom'
-            || isCustomProviderIdValue(provider || '')
-          ) {
-            upsertSetting(key, value)
-            updated = true
+        if (!allowed.includes(value)) {
+          if (isCustomProviderIdValue(value) && getCustomProviderConfig(value)) {
+            writes.push({ key, value })
             continue
           }
+          reply.status(400).send({ error: `Invalid value for ${key}` })
+          return
         }
-
+      } else if (allowed && !allowed.includes(value)) {
         reply.status(400).send({ error: `Invalid value for ${key}` })
         return
       }
@@ -399,13 +371,18 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
           return
         }
       }
-      upsertSetting(key, value)
-      updated = true
+      writes.push({ key, value })
     }
-    if (!updated) {
+    if (writes.length === 0) {
       reply.status(400).send({ error: 'No valid fields to update' })
       return
     }
+    getDb().transaction(() => {
+      for (const { key, value } of writes) {
+        if (value === null) deleteSetting(key)
+        else upsertSetting(key, value)
+      }
+    })()
     const result: Record<string, string | null> = {}
     for (const key of PREF_KEYS) {
       result[key] = getSetting(key) ?? null
@@ -447,28 +424,28 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const body = request.body as Record<string, unknown> // dynamic keys, validated per-field below
 
-      // Simple keys
+      const writes: Array<{ key: string; value: string | null }> = []
+
+      // Validate ALL fields before committing any setting
       if (body['images.enabled'] !== undefined) {
         const val = String(body['images.enabled'])
-        if (val === '') deleteSetting('images.enabled')
-        else upsertSetting('images.enabled', val)
+        writes.push({ key: 'images.enabled', value: val === '' ? null : val })
       }
       if (body['images.storage_path'] !== undefined) {
         const val = String(body['images.storage_path']).trim()
-        if (val === '') deleteSetting('images.storage_path')
-        else upsertSetting('images.storage_path', val)
+        writes.push({ key: 'images.storage_path', value: val === '' ? null : val })
       }
       if (body['images.max_size_mb'] !== undefined) {
         const val = String(body['images.max_size_mb']).trim()
         if (val === '') {
-          deleteSetting('images.max_size_mb')
+          writes.push({ key: 'images.max_size_mb', value: null })
         } else {
           const num = Number(val)
           if (isNaN(num) || num <= 0 || num > 100) {
             reply.status(400).send({ error: 'max_size_mb must be 1-100' })
             return
           }
-          upsertSetting('images.max_size_mb', val)
+          writes.push({ key: 'images.max_size_mb', value: val })
         }
       }
 
@@ -479,7 +456,7 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
           reply.status(400).send({ error: 'mode must be "local" or "remote"' })
           return
         }
-        upsertSetting('images.storage', mode)
+        writes.push({ key: 'images.storage', value: mode })
       }
       if (body.url !== undefined) {
         const urlVal = String(body.url).trim()
@@ -490,22 +467,22 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
             reply.status(400).send({ error: 'Invalid or blocked URL' })
             return
           }
-          upsertSetting('images.upload_url', urlVal)
+          writes.push({ key: 'images.upload_url', value: urlVal })
         } else {
-          deleteSetting('images.upload_url')
+          writes.push({ key: 'images.upload_url', value: null })
         }
       }
       if (body.headers !== undefined) {
         const headersVal = String(body.headers).trim()
         if (headersVal === '') {
-          deleteSetting('images.upload_headers')
+          writes.push({ key: 'images.upload_headers', value: null })
         } else {
           try {
             const parsed = JSON.parse(headersVal)
             if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
               throw new Error('not an object')
             }
-            upsertSetting('images.upload_headers', headersVal)
+            writes.push({ key: 'images.upload_headers', value: headersVal })
           } catch {
             reply.status(400).send({ error: 'headers must be valid JSON object' })
             return
@@ -514,13 +491,11 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
       }
       if (body.fieldName !== undefined) {
         const fieldVal = String(body.fieldName).trim()
-        if (fieldVal) upsertSetting('images.upload_field', fieldVal)
-        else deleteSetting('images.upload_field')
+        writes.push({ key: 'images.upload_field', value: fieldVal || null })
       }
       if (body.respPath !== undefined) {
         const pathVal = String(body.respPath).trim()
-        if (pathVal) upsertSetting('images.upload_resp_path', pathVal)
-        else deleteSetting('images.upload_resp_path')
+        writes.push({ key: 'images.upload_resp_path', value: pathVal || null })
       }
       if (body.healthcheckUrl !== undefined) {
         const hcVal = String(body.healthcheckUrl).trim()
@@ -531,10 +506,19 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
             reply.status(400).send({ error: 'Invalid or blocked healthcheck URL' })
             return
           }
-          upsertSetting('images.healthcheck_url', hcVal)
+          writes.push({ key: 'images.healthcheck_url', value: hcVal })
         } else {
-          deleteSetting('images.healthcheck_url')
+          writes.push({ key: 'images.healthcheck_url', value: null })
         }
+      }
+
+      if (writes.length > 0) {
+        getDb().transaction(() => {
+          for (const { key, value } of writes) {
+            if (value === null) deleteSetting(key)
+            else upsertSetting(key, value)
+          }
+        })()
       }
 
       // Return current state
@@ -608,7 +592,7 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
       const formData = new FormData()
       formData.append(fieldName, new Blob([png1x1], { type: 'image/png' }), 'test.png')
 
-      const res = await fetch(uploadUrl, {
+      const res = await safeFetch(uploadUrl, {
         method: 'POST',
         headers,
         body: formData,
@@ -652,7 +636,7 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
     }
 
     try {
-      const res = await fetch(healthcheckUrl, {
+      const res = await safeFetch(healthcheckUrl, {
         method: 'GET',
         signal: AbortSignal.timeout(10_000),
       })
@@ -1045,7 +1029,6 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
       deleteSetting('custom.name')
       deleteSetting('custom.models')
       deleteSetting('api_key.custom')
-      deleteSetting(PROVIDER_LIST_KEY)
       reply.send({ ok: true })
       return
     }

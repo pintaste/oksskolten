@@ -34,12 +34,22 @@ export function parseOpml(xml: string): ParsedFeed[] {
   return feeds
 }
 
+function isHttpUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw)
+    return u.protocol === 'http:' || u.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 function walkOutlines(outlines: OpmlOutline[], categoryName: string | null, feeds: ParsedFeed[]): void {
   for (const outline of outlines) {
     if (outline['@_xmlUrl']) {
-      const rssUrl = outline['@_xmlUrl']
-      const htmlUrl = outline['@_htmlUrl']
-      const url = htmlUrl || new URL(rssUrl).origin
+      const rssUrl = outline['@_xmlUrl'].trim()
+      if (!isHttpUrl(rssUrl)) continue
+      const rawHtmlUrl = outline['@_htmlUrl']?.trim()
+      const url = rawHtmlUrl && isHttpUrl(rawHtmlUrl) ? rawHtmlUrl : new URL(rssUrl).origin
       const name = outline['@_text'] || outline['@_title'] || new URL(rssUrl).hostname
 
       feeds.push({ name, url, rssUrl, categoryName })

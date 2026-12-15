@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { GitHub, generateState } from 'arctic'
 import { getDb, getSetting, upsertSetting } from './db.js'
-import { requireAuth, getOrigin, getCredentialCount } from './auth.js'
+import { requireAuth, requireWriteScope, getOrigin, getCredentialCount } from './auth.js'
 import { TtlStore } from './lib/ttl-store.js'
 import { parseOrBadRequest } from './lib/validation.js'
 
@@ -199,7 +199,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
   })
 
   // POST /api/oauth/github/config — requires auth
-  app.post('/api/oauth/github/config', { preHandler: [requireAuth] }, async (request, reply) => {
+  app.post('/api/oauth/github/config', { preHandler: [requireAuth, requireWriteScope] }, async (request, reply) => {
     const body = parseOrBadRequest(GithubConfigBody, request.body, reply)
     if (!body) return
 
@@ -238,7 +238,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
   })
 
   // POST /api/oauth/github/toggle — requires auth
-  app.post('/api/oauth/github/toggle', { preHandler: [requireAuth] }, async (request, reply) => {
+  app.post('/api/oauth/github/toggle', { preHandler: [requireAuth, requireWriteScope] }, async (request, reply) => {
     const body = parseOrBadRequest(GithubToggleBody, request.body, reply)
     if (!body) return
     const { enabled } = body

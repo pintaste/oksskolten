@@ -273,16 +273,27 @@ export function markArticleSeen(
   return { seen_at: row.seen_at, read_at: row.read_at }
 }
 
+const SQL_BATCH_SIZE = 500
+
 export function markArticlesSeen(ids: number[]): { updated: number } {
   if (ids.length === 0) return { updated: 0 }
-  const placeholders = ids.map(() => '?').join(',')
-  const result = getDb().prepare(
-    `UPDATE articles SET seen_at = datetime('now') WHERE id IN (${placeholders}) AND seen_at IS NULL`,
-  ).run(...ids)
-  if (result.changes > 0) {
+  const db = getDb()
+  const updated = db.transaction(() => {
+    let total = 0
+    for (let i = 0; i < ids.length; i += SQL_BATCH_SIZE) {
+      const chunk = ids.slice(i, i + SQL_BATCH_SIZE)
+      const placeholders = chunk.map(() => '?').join(',')
+      const result = db.prepare(
+        `UPDATE articles SET seen_at = datetime('now') WHERE id IN (${placeholders}) AND seen_at IS NULL`,
+      ).run(...chunk)
+      total += result.changes
+    }
+    return total
+  })()
+  if (updated > 0) {
     syncArticleFiltersToSearch(ids.map(id => ({ id, is_unread: false })))
   }
-  return { updated: result.changes }
+  return { updated }
 }
 
 export function markAllSeenByFeed(feedId: number): { updated: number } {
@@ -309,14 +320,23 @@ export function markAllSeenGlobal(): { updated: number } {
 
 export function markArticlesUnseen(ids: number[]): { updated: number } {
   if (ids.length === 0) return { updated: 0 }
-  const placeholders = ids.map(() => '?').join(',')
-  const result = getDb().prepare(
-    `UPDATE articles SET seen_at = NULL, read_at = NULL WHERE id IN (${placeholders}) AND seen_at IS NOT NULL`,
-  ).run(...ids)
-  if (result.changes > 0) {
+  const db = getDb()
+  const updated = db.transaction(() => {
+    let total = 0
+    for (let i = 0; i < ids.length; i += SQL_BATCH_SIZE) {
+      const chunk = ids.slice(i, i + SQL_BATCH_SIZE)
+      const placeholders = chunk.map(() => '?').join(',')
+      const result = db.prepare(
+        `UPDATE articles SET seen_at = NULL, read_at = NULL WHERE id IN (${placeholders}) AND seen_at IS NOT NULL`,
+      ).run(...chunk)
+      total += result.changes
+    }
+    return total
+  })()
+  if (updated > 0) {
     syncArticleFiltersToSearch(ids.map(id => ({ id, is_unread: true })))
   }
-  return { updated: result.changes }
+  return { updated }
 }
 
 export function markAllUnseenByFeed(feedId: number): { updated: number } {
@@ -450,7 +470,7 @@ export function insertArticle(data: {
   `, {
     feed_id: data.feed_id,
     title: data.title,
-    url: data.url,
+    url: normalizeUrl(data.url),
     published_at: data.published_at,
     lang: data.lang ?? null,
     full_text: data.full_text ?? null,
@@ -563,7 +583,7 @@ export function countStaleArticlesByFeed(feedId: number, minLength: number): num
   return row.n
 }
 
-export function getExistingArticleUrls(urls: string[]): Set<string> {
+export function getExistingArticleUrls(urls: string[], opts?: { activeOnly?: boolean }): Set<string> {
   if (urls.length === 0) return new Set()
   const normalized = urls.map(normalizeUrl)
 
@@ -584,12 +604,18 @@ export function getExistingArticleUrls(urls: string[]): Set<string> {
     }
   }
   const expandedList = [...expanded]
-  const placeholders = expandedList.map(() => '?').join(',')
-  const rows = getDb().prepare(
-    `SELECT url FROM articles WHERE url IN (${placeholders})`,
-  ).all(...expandedList) as { url: string }[]
+  const table = opts?.activeOnly ? 'active_articles' : 'articles'
+  const dbUrls = new Set<string>()
+  const db = getDb()
+  for (let i = 0; i < expandedList.length; i += SQL_BATCH_SIZE) {
+    const chunk = expandedList.slice(i, i + SQL_BATCH_SIZE)
+    const placeholders = chunk.map(() => '?').join(',')
+    const rows = db.prepare(
+      `SELECT url FROM ${table} WHERE url IN (${placeholders})`,
+    ).all(...chunk) as { url: string }[]
+    for (const r of rows) dbUrls.add(r.url)
+  }
 
-  const dbUrls = new Set(rows.map(r => r.url))
   const existing = new Set<string>()
   for (const u of normalized) {
     if (dbUrls.has(u)) { existing.add(u); continue }
@@ -780,7 +806,7 @@ export function clearArticlesByFeed(feedId: number): void {
 }
 
 export function clearAllHistory(): void {
-  getDb().prepare('UPDATE articles SET seen_at = NULL WHERE seen_at IS NOT NULL').run()
+  getDb().prepare('UPDATE articles SET seen_at = NULL, read_at = NULL WHERE seen_at IS NOT NULL OR read_at IS NOT NULL').run()
 }
 
 export function deleteArticle(id: number): boolean {
@@ -810,8 +836,8 @@ export function getReadingStats(opts?: {
   const totals = getNamed<{ total: number; read: number; unread: number }>(`
     SELECT
       COUNT(*) AS total,
-      SUM(CASE WHEN a.seen_at IS NOT NULL THEN 1 ELSE 0 END) AS read,
-      SUM(CASE WHEN a.seen_at IS NULL THEN 1 ELSE 0 END) AS unread
+      COALESCE(SUM(CASE WHEN a.seen_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS read,
+      COALESCE(SUM(CASE WHEN a.seen_at IS NULL THEN 1 ELSE 0 END), 0) AS unread
     FROM active_articles a
     ${where}
   `, params)
@@ -821,8 +847,8 @@ export function getReadingStats(opts?: {
       a.feed_id,
       f.name AS feed_name,
       COUNT(*) AS total,
-      SUM(CASE WHEN a.seen_at IS NOT NULL THEN 1 ELSE 0 END) AS read,
-      SUM(CASE WHEN a.seen_at IS NULL THEN 1 ELSE 0 END) AS unread
+      COALESCE(SUM(CASE WHEN a.seen_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS read,
+      COALESCE(SUM(CASE WHEN a.seen_at IS NULL THEN 1 ELSE 0 END), 0) AS unread
     FROM active_articles a
     JOIN feeds f ON a.feed_id = f.id
     ${where}

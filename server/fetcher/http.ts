@@ -1,4 +1,4 @@
-import { safeFetch } from './ssrf.js'
+import { safeFetch, assertSafeUrl, isSsrfError } from './ssrf.js'
 import { fetchViaFlareSolverr } from './flaresolverr.js'
 
 export const USER_AGENT = 'Mozilla/5.0 (compatible; RSSReader/1.0)'
@@ -82,8 +82,9 @@ export async function fetchHtml(url: string, opts?: {
 }): Promise<FetchHtmlResult> {
   const timeout = opts?.timeout ?? DEFAULT_TIMEOUT
 
-  // Go straight to FlareSolverr if requested
+  // Go straight to FlareSolverr if requested (still enforce SSRF guard)
   if (opts?.useFlareSolverr) {
+    await assertSafeUrl(url)
     const flare = await fetchViaFlareSolverr(url)
     if (!flare) throw new Error('FlareSolverr failed')
     return { html: flare.body, contentType: flare.contentType, usedFlareSolverr: true }
@@ -95,7 +96,8 @@ export async function fetchHtml(url: string, opts?: {
       headers: { 'User-Agent': USER_AGENT },
       signal: AbortSignal.timeout(timeout),
     })
-  } catch {
+  } catch (err) {
+    if (isSsrfError(err)) throw err
     // Network-level failure (ECONNRESET, DNS, timeout, etc.) — try FlareSolverr
     const flare = await fetchViaFlareSolverr(url)
     if (!flare) throw new Error('Fetch failed and FlareSolverr unavailable')

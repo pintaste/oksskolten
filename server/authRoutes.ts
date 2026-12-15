@@ -4,7 +4,7 @@ import { compareSync, hashSync } from 'bcryptjs'
 import { getDb, getSetting } from './db.js'
 
 const BCRYPT_ROUNDS = process.env.NODE_ENV === 'test' ? 4 : 12
-import { requireAuth, requireJson } from './auth.js'
+import { requireAuth, requireWriteScope, requireJson } from './auth.js'
 import { isGitHubOAuthEnabled } from './oauthRoutes.js'
 import { parseOrBadRequest } from './lib/validation.js'
 
@@ -114,14 +114,17 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.post('/api/auth/password/change', {
-    preHandler: [requireAuth, requireJson],
+    preHandler: [requireAuth, requireWriteScope, requireJson],
     config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
   }, async (request, reply) => {
     const body = parseOrBadRequest(ChangePasswordBody, request.body, reply)
     if (!body) return
 
     const db = getDb()
-    const { email } = request.user as { email: string }
+    const email = (request.user as { email?: string } | undefined)?.email
+    if (!email) {
+      return reply.status(403).send({ error: 'API keys cannot change account password' })
+    }
     const user = db.prepare('SELECT password_hash FROM users WHERE email = ?').get(email) as
       | { password_hash: string }
       | undefined
@@ -154,14 +157,17 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.post('/api/auth/email/change', {
-    preHandler: [requireAuth, requireJson],
+    preHandler: [requireAuth, requireWriteScope, requireJson],
     config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
   }, async (request, reply) => {
     const body = parseOrBadRequest(ChangeEmailBody, request.body, reply)
     if (!body) return
 
     const db = getDb()
-    const { email } = request.user as { email: string }
+    const email = (request.user as { email?: string } | undefined)?.email
+    if (!email) {
+      return reply.status(403).send({ error: 'API keys cannot change account email' })
+    }
     const user = db.prepare('SELECT password_hash FROM users WHERE email = ?').get(email) as
       | { password_hash: string }
       | undefined

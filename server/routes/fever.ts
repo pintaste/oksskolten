@@ -71,12 +71,13 @@ function renderItem(row: FeverItemRow) {
 }
 
 function parsePositiveInt(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined
+  if (value === undefined || value.trim() === '') return undefined
   const n = Number(value)
   return Number.isInteger(n) && n >= 0 ? n : undefined
 }
 
 function handleMark(body: Record<string, string | undefined>, response: Record<string, unknown>): void {
+  if (body.id === undefined || body.id.trim() === '') return
   const id = Number(body.id)
   if (!Number.isInteger(id)) return
 
@@ -106,7 +107,8 @@ function handleMark(body: Record<string, string | undefined>, response: Record<s
   }
 
   if ((body.mark === 'feed' || body.mark === 'group') && body.as === 'read') {
-    const before = Number(body.before) || Math.floor(Date.now() / 1000)
+    const rawBefore = body.before !== undefined && body.before.trim() !== '' ? Number(body.before) : NaN
+    const before = Number.isFinite(rawBefore) ? rawBefore : Math.floor(Date.now() / 1000)
     let ids: number[]
     if (body.mark === 'feed') {
       ids = getFeverUnseenIdsBefore({ feedId: id }, before)
