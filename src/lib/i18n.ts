@@ -994,6 +994,8 @@ const dict = {
   'toast.markedAllUnread': { ja: 'すべて未読にしました', en: 'Marked all as unread', zh: '已全部标为未读'},
 } as const
 
+export const i18nDict = dict
+
 type MessageKey = keyof typeof dict
 
 const errorCodeMap: Record<string, MessageKey> = {

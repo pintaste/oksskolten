@@ -29,7 +29,7 @@ function toLocalTime(utc: string | null, timeZone?: string): string | null {
 }
 
 /** Clamp a user-provided limit to a safe range. */
-function clampLimit(value: number | undefined, fallback: number, max: number): number {
+export function clampLimit(value: number | undefined, fallback: number, max: number): number {
   if (value == null || !Number.isFinite(value)) return fallback
   return Math.max(1, Math.min(Math.floor(value), max))
 }

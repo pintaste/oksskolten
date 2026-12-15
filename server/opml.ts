@@ -25,7 +25,7 @@ export function parseOpml(xml: string): ParsedFeed[] {
   const doc = parser.parse(xml)
 
   const body = doc?.opml?.body
-  if (!body) throw new Error('Invalid OPML: missing <body>')
+  if (body === undefined || body === null) throw new Error('Invalid OPML: missing <body>')
 
   const outlines: OpmlOutline[] = Array.isArray(body.outline) ? body.outline : body.outline ? [body.outline] : []
 
