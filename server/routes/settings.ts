@@ -13,6 +13,7 @@ import { requireJson, getAuthUser } from '../auth.js'
 import { getModelValues } from '../../shared/models.js'
 import {
   getStoredCustomProviders,
+  getStoredRawProviders,
   getCustomProviderModels,
   getCustomProviderConfig,
   CustomApiFormat,
@@ -37,56 +38,7 @@ const ProfileBody = z.object({
 const ProviderParams = z.object({ provider: z.string() })
 const ApiKeyBody = z.object({ apiKey: z.string().optional() })
 
-const PREF_KEYS = [
-  'appearance.color_theme',
-  'reading.date_mode',
-  'reading.auto_mark_read',
-  'reading.unread_indicator',
-  'reading.internal_links',
-  'reading.show_thumbnails',
-  'reading.show_feed_activity',
-  'reading.chat_position',
-  'reading.article_open_mode',
-  'reading.category_unread_only',
-  'reading.keyboard_navigation',
-  'reading.keybindings',
-  'appearance.mascot',
-  'appearance.highlight_theme',
-  'appearance.font_family',
-  'appearance.list_layout',
-  'chat.provider',
-  'chat.model',
-  'summary.provider',
-  'summary.model',
-  'summary.max_tokens',
-  'summary.auto',
-  'summary.target_lang',
-  'translate.auto',
-  'translate.title_auto',
-  'translate.provider',
-  'translate.model',
-  'translate.max_tokens',
-  'translate.target_lang',
-  'translate.source_lang',
-  'ollama.base_url',
-  'ollama.custom_headers',
-  'vllm.base_url',
-  'custom_themes',
-  'retention.enabled',
-  'retention.read_days',
-  'retention.unread_days',
-  'custom.base_url',
-  'custom.name',
-  'custom.models',
-  'anthropic.base_url',
-  'deepseek.base_url',
-  'mimo.base_url',
-  'openai.base_url',
-  'gemini.base_url',
-] as const
-type PrefKey = typeof PREF_KEYS[number]
-
-const PREF_ALLOWED: Record<PrefKey, string[] | null> = {
+const PREF_ALLOWED = {
   'appearance.color_theme': null,
   'reading.date_mode': ['relative', 'absolute'],
   'reading.auto_mark_read': ['on', 'off'],
@@ -132,7 +84,9 @@ const PREF_ALLOWED: Record<PrefKey, string[] | null> = {
   'mimo.base_url': null,
   'openai.base_url': null,
   'gemini.base_url': null,
-}
+} satisfies Record<string, string[] | null>
+type PrefKey = keyof typeof PREF_ALLOWED
+const PREF_KEYS = Object.keys(PREF_ALLOWED) as PrefKey[]
 
 const isCustomProviderIdValue = isCustomProviderId
 
@@ -143,41 +97,14 @@ function getCustomProviderApiKeySettingKey(providerId: string): string | null {
 }
 
 function getAllCustomProvidersForSettings(): Array<{ id: string; name: string; baseUrl: string; models: string[]; apiFormat: CustomApiFormat; configured: boolean }> {
-  const providers = getStoredCustomProviders()
-  const providerValues = providers.map(provider => ({
+  return getStoredCustomProviders().map(provider => ({
     ...provider,
     configured: !!getSetting(getCustomProviderApiKeySettingKey(provider.id) || ''),
   }))
-  return providerValues
 }
 
 function readStoredCustomProviders(): ReturnType<typeof getStoredCustomProviders> {
-  const raw = getSetting(PROVIDER_LIST_KEY)
-  if (!raw) return []
-  try {
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed
-      .map(item => {
-        if (!item || typeof item !== 'object') return null
-        const candidate = item as { id?: unknown; name?: unknown; baseUrl?: unknown; models?: unknown; apiFormat?: unknown }
-        const id = String(candidate.id || '').trim()
-        const name = String(candidate.name || '').trim()
-        const baseUrl = String(candidate.baseUrl || '').trim()
-        const apiFormat = String(candidate.apiFormat || '').trim().toLowerCase()
-        if (!id || !name || !baseUrl) return null
-        if (id === 'custom' || !CUSTOM_PROVIDER_ID_RE.test(id)) return null
-        const models = Array.isArray(candidate.models)
-          ? candidate.models
-              .map(value => (typeof value === 'string' ? value.trim() : ''))
-              .filter((value): value is string => value.length > 0)
-          : []
-        return { id, name, baseUrl, models, apiFormat: apiFormat === 'anthropic' ? 'anthropic' : 'openai' }
-      })
-      .filter((item): item is ReturnType<typeof getStoredCustomProviders>[number] => item !== null)
-  } catch {
-    return []
-  }
+  return getStoredRawProviders().filter(item => item.id !== 'custom')
 }
 
 function normalizeCustomModels(models: string[]): string[] {
@@ -380,11 +307,7 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
         else upsertSetting(key, value)
       }
     })()
-    const result: Record<string, string | null> = {}
-    for (const key of PREF_KEYS) {
-      result[key] = getSetting(key) ?? null
-    }
-    reply.send(result)
+    reply.send(getSettings(PREF_KEYS))
   }
 
   api.patch('/api/settings/preferences', { preHandler: [requireJson] }, handlePrefsUpdate)
@@ -747,29 +670,66 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
     reply.send(getDeeplMonthlyUsage())
   })
 
+  // --- Provider model & status check helpers ---
+
+  function fetchWithBearer(baseUrl: string, path: string, apiKey: string, timeoutMs = 10_000, stripV1 = true): Promise<Response> {
+    let normalized = baseUrl.replace(/\/+$/, '')
+    if (stripV1) normalized = normalized.replace(/\/v1$/i, '')
+    const headers: Record<string, string> = {}
+    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
+    return fetch(`${normalized}${path}`, { headers, signal: AbortSignal.timeout(timeoutMs) })
+  }
+
+  async function sendOpenAIModelList(reply: FastifyReply, doFetch: () => Promise<Response>, allowModelsArray = false): Promise<void> {
+    try {
+      const res = await doFetch()
+      if (!res.ok) { reply.send({ models: [] }); return }
+      const data = await res.json() as { data?: Array<{ id: string }>; models?: Array<{ id: string } | string> }
+      const raw = allowModelsArray && !data.data?.length ? (data.models || []) : (data.data || [])
+      const models = raw
+        .map(item => (typeof item === 'string' ? { name: item } : { name: item.id }))
+        .filter(m => !!m.name)
+      reply.send({ models })
+    } catch {
+      reply.send({ models: [] })
+    }
+  }
+
+  async function sendStatusProbe(
+    reply: FastifyReply,
+    doFetch: () => Promise<Response>,
+    onOk?: (res: Response) => Promise<Record<string, unknown>>,
+  ): Promise<void> {
+    try {
+      const res = await doFetch()
+      if (!res.ok) { reply.send({ ok: false, error: `HTTP ${res.status}` }); return }
+      if (onOk) {
+        reply.send(await onOk(res))
+      } else {
+        const data = await res.json() as { data?: unknown[] }
+        reply.send({ ok: true, model_count: data.data?.length || 0 })
+      }
+    } catch (err: unknown) {
+      reply.send({ ok: false, error: err instanceof Error ? err.message : 'Connection failed' })
+    }
+  }
+
   // --- Ollama endpoints ---
 
   async function ollamaFetch(path: string): Promise<Response> {
     const { getOllamaBaseUrl, getOllamaCustomHeaders } = await import('../providers/llm/ollama.js')
     const baseUrl = getOllamaBaseUrl().replace(/\/+$/, '')
-    const headers = getOllamaCustomHeaders()
-    return fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(5_000) })
+    return fetch(`${baseUrl}${path}`, { headers: getOllamaCustomHeaders(), signal: AbortSignal.timeout(5_000) })
   }
 
   api.get('/api/settings/ollama/models', async (_request, reply) => {
     try {
       const res = await ollamaFetch('/api/tags')
-      if (!res.ok) {
-        reply.send({ models: [] })
-        return
-      }
+      if (!res.ok) { reply.send({ models: [] }); return }
       const data = await res.json() as { models?: Array<{ name: string; size: number; details?: { parameter_size?: string } }> }
-      const models = (data.models || []).map(m => ({
-        name: m.name,
-        size: m.size,
-        parameter_size: m.details?.parameter_size || '',
-      }))
-      reply.send({ models })
+      reply.send({
+        models: (data.models || []).map(m => ({ name: m.name, size: m.size, parameter_size: m.details?.parameter_size || '' })),
+      })
     } catch {
       reply.send({ models: [] })
     }
@@ -777,173 +737,57 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
 
   api.get('/api/settings/ollama/status', async (_request, reply) => {
     try {
-      const [versionRes, tagsRes] = await Promise.all([
-        ollamaFetch('/api/version'),
-        ollamaFetch('/api/tags'),
+      const [versionRes, tagsRes] = await Promise.all([ollamaFetch('/api/version'), ollamaFetch('/api/tags')])
+      if (!versionRes.ok || !tagsRes.ok) { reply.send({ ok: false, error: `HTTP ${versionRes.status}` }); return }
+      const [versionData, tagsData] = await Promise.all([
+        versionRes.json() as Promise<{ version?: string }>,
+        tagsRes.json() as Promise<{ models?: unknown[] }>,
       ])
-      if (!versionRes.ok || !tagsRes.ok) {
-        reply.send({ ok: false, error: `HTTP ${versionRes.status}` })
-        return
-      }
-      const versionData = await versionRes.json() as { version?: string }
-      const tagsData = await tagsRes.json() as { models?: unknown[] }
-      reply.send({
-        ok: true,
-        version: versionData.version || 'unknown',
-        model_count: tagsData.models?.length || 0,
-      })
+      reply.send({ ok: true, version: versionData.version || 'unknown', model_count: tagsData.models?.length || 0 })
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Connection failed'
-      reply.send({ ok: false, error: message })
+      reply.send({ ok: false, error: err instanceof Error ? err.message : 'Connection failed' })
     }
   })
 
-  // --- vLLM endpoints ---
+  // --- vLLM / DeepSeek / Mimo / OpenAI endpoints ---
 
-  async function vllmFetch(path: string): Promise<Response> {
+  const vllmModelsFetch = async () => {
     const { getVllmBaseUrl, getVllmApiKey } = await import('../providers/llm/vllm.js')
-    const baseUrl = getVllmBaseUrl().replace(/\/+$/, '')
-    const apiKey = getVllmApiKey()
-    const headers: Record<string, string> = {}
-    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
-    return fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(5_000) })
+    return fetchWithBearer(getVllmBaseUrl(), '/v1/models', getVllmApiKey(), 5_000, false)
   }
-
-  api.get('/api/settings/vllm/models', async (_request, reply) => {
-    try {
-      const res = await vllmFetch('/v1/models')
-      if (!res.ok) {
-        reply.send({ models: [] })
-        return
-      }
-      const data = await res.json() as { data?: Array<{ id: string }> }
-      const models = (data.data || []).map(m => ({
-        name: m.id,
-      }))
-      reply.send({ models })
-    } catch {
-      reply.send({ models: [] })
-    }
-  })
-
-  api.get('/api/settings/vllm/status', async (_request, reply) => {
-    try {
-      const res = await vllmFetch('/v1/models')
-      if (!res.ok) {
-        reply.send({ ok: false, error: `HTTP ${res.status}` })
-        return
-      }
-      const data = await res.json() as { data?: unknown[] }
-      reply.send({
-        ok: true,
-        model_count: data.data?.length || 0,
-      })
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Connection failed'
-      reply.send({ ok: false, error: message })
-    }
-  })
-
-  // --- DeepSeek endpoints ---
-
-  async function deepseekFetch(path: string): Promise<Response> {
+  const deepseekModelsFetch = async () => {
     const { getDeepSeekApiKey, getDeepSeekBaseUrl } = await import('../providers/llm/deepseek.js')
-    const apiKey = getDeepSeekApiKey()
-    const baseUrl = getDeepSeekBaseUrl().replace(/\/+$/, '').replace(/\/v1$/, '')
-    const headers: Record<string, string> = {}
-    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
-    return fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(10_000) })
+    return fetchWithBearer(getDeepSeekBaseUrl(), '/v1/models', getDeepSeekApiKey())
   }
-
-  function isLikelyDeepSeekApiKey(apiKey: string): boolean {
-    return /^sk-[A-Za-z0-9_-]{10,}$/.test(apiKey)
-  }
-
-  api.get('/api/settings/deepseek/models', async (_request, reply) => {
-    try {
-      const res = await deepseekFetch('/v1/models')
-      if (!res.ok) {
-        reply.send({ models: [] })
-        return
-      }
-      const data = await res.json() as { data?: Array<{ id: string }> }
-      const models = (data.data || []).map(m => ({ name: m.id }))
-      reply.send({ models })
-    } catch {
-      reply.send({ models: [] })
-    }
-  })
-
-  api.get('/api/settings/deepseek/status', async (_request, reply) => {
-    try {
-      const { getDeepSeekApiKey } = await import('../providers/llm/deepseek.js')
-      const apiKey = getDeepSeekApiKey()
-      if (!apiKey) {
-        reply.send({ ok: false, error: 'API key not configured' })
-        return
-      }
-      if (!isLikelyDeepSeekApiKey(apiKey)) {
-        reply.send({ ok: false, error: 'Invalid DeepSeek API key format' })
-        return
-      }
-
-      const res = await deepseekFetch('/v1/models')
-      if (!res.ok) {
-        reply.send({ ok: false, error: `HTTP ${res.status}` })
-        return
-      }
-      const data = await res.json() as { data?: unknown[] }
-      if (!Array.isArray(data.data)) {
-        reply.send({ ok: false, error: 'Unexpected DeepSeek response format' })
-        return
-      }
-      reply.send({ ok: true, model_count: data.data?.length || 0 })
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Connection failed'
-      reply.send({ ok: false, error: message })
-    }
-  })
-
-  // --- Mimo endpoints ---
-
-  async function mimoFetch(path: string): Promise<Response> {
+  const mimoModelsFetch = async () => {
     const { getMimoApiKey, getMimoBaseUrl } = await import('../providers/llm/mimo.js')
-    const apiKey = getMimoApiKey()
-    const baseUrl = getMimoBaseUrl().replace(/\/+$/, '').replace(/\/v1$/, '')
-    const headers: Record<string, string> = {}
-    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
-    return fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(10_000) })
+    return fetchWithBearer(getMimoBaseUrl(), '/v1/models', getMimoApiKey())
+  }
+  const openaiModelsFetch = async () => {
+    const { getOpenAIBaseUrl } = await import('../providers/llm/openai.js')
+    return fetchWithBearer(getOpenAIBaseUrl(), '/v1/models', getSetting('api_key.openai') || '')
   }
 
-  api.get('/api/settings/mimo/models', async (_request, reply) => {
-    try {
-      const res = await mimoFetch('/v1/models')
-      if (!res.ok) {
-        reply.send({ models: [] })
-        return
-      }
-      const data = await res.json() as { data?: Array<{ id: string }> }
-      const models = (data.data || []).map(m => ({ name: m.id }))
-      reply.send({ models })
-    } catch {
-      reply.send({ models: [] })
-    }
+  api.get('/api/settings/vllm/models', (_req, reply) => sendOpenAIModelList(reply, vllmModelsFetch))
+  api.get('/api/settings/vllm/status', (_req, reply) => sendStatusProbe(reply, vllmModelsFetch))
+
+  api.get('/api/settings/deepseek/models', (_req, reply) => sendOpenAIModelList(reply, deepseekModelsFetch))
+  api.get('/api/settings/deepseek/status', async (_req, reply) => {
+    const { getDeepSeekApiKey } = await import('../providers/llm/deepseek.js')
+    const apiKey = getDeepSeekApiKey()
+    if (!apiKey) { reply.send({ ok: false, error: 'API key not configured' }); return }
+    if (!/^sk-[A-Za-z0-9_-]{10,}$/.test(apiKey)) { reply.send({ ok: false, error: 'Invalid DeepSeek API key format' }); return }
+    return sendStatusProbe(reply, deepseekModelsFetch, async (res) => {
+      const data = await res.json() as { data?: unknown[] }
+      return Array.isArray(data.data)
+        ? { ok: true, model_count: data.data.length }
+        : { ok: false, error: 'Unexpected DeepSeek response format' }
+    })
   })
 
-  api.get('/api/settings/mimo/status', async (_request, reply) => {
-    try {
-      const res = await mimoFetch('/v1/models')
-      if (!res.ok) {
-        reply.send({ ok: false, error: `HTTP ${res.status}` })
-        return
-      }
-      const data = await res.json() as { data?: unknown[] }
-      reply.send({ ok: true, model_count: data.data?.length || 0 })
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Connection failed'
-      reply.send({ ok: false, error: message })
-    }
-  })
+  api.get('/api/settings/mimo/models', (_req, reply) => sendOpenAIModelList(reply, mimoModelsFetch))
+  api.get('/api/settings/mimo/status', (_req, reply) => sendStatusProbe(reply, mimoModelsFetch))
+  api.get('/api/settings/openai/status', (_req, reply) => sendStatusProbe(reply, openaiModelsFetch))
 
   // --- Custom provider registry endpoints ---
 
@@ -955,12 +799,31 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
     apiFormat: z.enum(['openai', 'anthropic']).optional(),
     models: z.array(z.string().trim().min(1)).min(1),
   })
-
   const CustomProviderParams = z.object({ providerId: z.string() })
+  const CustomModelsPreviewBody = z.object({
+    baseUrl: z.string().min(1),
+    providerId: z.string().optional().nullable(),
+    apiKey: z.string().optional(),
+    apiFormat: z.enum(['openai', 'anthropic']).optional(),
+  })
+
+  function customFetchWithConfig(baseUrl: string, apiKey: string, path: string, apiFormat: 'openai' | 'anthropic' = 'openai'): Promise<Response> {
+    if (apiFormat !== 'anthropic') return fetchWithBearer(baseUrl, path, apiKey)
+    const headers: Record<string, string> = { 'anthropic-version': '2023-06-01' }
+    if (apiKey) headers['x-api-key'] = apiKey
+    const normalizedBaseUrl = baseUrl.replace(/\/+$/, '').replace(/\/v1$/i, '')
+    return fetch(`${normalizedBaseUrl}${path}`, { headers, signal: AbortSignal.timeout(10_000) })
+  }
+
+  async function customFetch(path: string): Promise<Response> {
+    const { getCustomBaseUrl, getCustomProviderApiKey } = await import('../providers/llm/custom.js')
+    const baseUrl = getCustomBaseUrl()
+    if (!baseUrl) throw new Error('CUSTOM_BASE_URL_NOT_SET')
+    return customFetchWithConfig(baseUrl, getCustomProviderApiKey(), path, 'openai')
+  }
 
   api.get('/api/settings/custom-providers', async (_request, reply) => {
-    const providers = getAllCustomProvidersForSettings()
-    reply.send({ providers })
+    reply.send({ providers: getAllCustomProvidersForSettings() })
   })
 
   api.post('/api/settings/custom-providers', { preHandler: [requireJson] }, async (request, reply) => {
@@ -969,11 +832,7 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
 
     const { providerId, name, baseUrl, apiKey, apiFormat, models: rawModels } = body
     const models = normalizeCustomModels(rawModels)
-    if (!models.length) {
-      reply.status(400).send({ error: 'At least one model is required' })
-      return
-    }
-
+    if (!models.length) { reply.status(400).send({ error: 'At least one model is required' }); return }
     try {
       await assertSafeUrl(baseUrl)
     } catch {
@@ -995,23 +854,18 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
     }
 
     const resolvedApiFormat = apiFormat || 'openai'
+    const entry = { id: nextProviderId, name, baseUrl, apiFormat: resolvedApiFormat, models }
     const list = isExisting
-      ? persisted.map(item => (item.id === nextProviderId ? { ...item, name, baseUrl, apiFormat: resolvedApiFormat, models } : item))
-      : [...persisted, { id: nextProviderId, name, baseUrl, apiFormat: resolvedApiFormat, models }]
+      ? persisted.map(item => (item.id === nextProviderId ? entry : item))
+      : [...persisted, entry]
 
     persistCustomProviders(list)
     const settingKey = getCustomProviderApiKeySettingKey(nextProviderId)
-    if (!settingKey) {
-      reply.status(500).send({ error: 'Unable to resolve provider key' })
-      return
-    }
-    if (apiKey && apiKey.trim()) {
-      upsertSetting(settingKey, apiKey.trim())
-    } else if (!isExisting) {
-      deleteSetting(settingKey)
-    }
+    if (!settingKey) { reply.status(500).send({ error: 'Unable to resolve provider key' }); return }
+    if (apiKey && apiKey.trim()) upsertSetting(settingKey, apiKey.trim())
+    else if (!isExisting) deleteSetting(settingKey)
 
-    reply.send({ provider: { ...list.find(item => item.id === nextProviderId)! }, configured: !!getSetting(settingKey) })
+    reply.send({ provider: { ...entry }, configured: !!getSetting(settingKey) })
   })
 
   api.delete('/api/settings/custom-providers/:providerId', async (request, reply) => {
@@ -1020,16 +874,11 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
       reply.status(400).send({ error: `Invalid providerId: ${providerId}` })
       return
     }
-
     if (providerId === 'custom') {
-      deleteSetting('custom.base_url')
-      deleteSetting('custom.name')
-      deleteSetting('custom.models')
-      deleteSetting('api_key.custom')
+      for (const k of ['custom.base_url', 'custom.name', 'custom.models', 'api_key.custom']) deleteSetting(k)
       reply.send({ ok: true })
       return
     }
-
     const persisted = readStoredCustomProviders()
     const next = persisted.filter(item => item.id !== providerId)
     if (next.length === persisted.length) {
@@ -1048,291 +897,72 @@ export async function settingsRoutes(api: FastifyInstance): Promise<void> {
       reply.status(400).send({ error: `Invalid providerId: ${providerId}` })
       return
     }
-    if (providerId === 'custom') {
-      try {
-        const res = await customFetch('/v1/models')
-        if (!res.ok) {
-          reply.send({ ok: false, error: `HTTP ${res.status}` })
-          return
-        }
-        const data = await res.json() as { data?: unknown[] }
-        reply.send({ ok: true, model_count: data.data?.length || 0 })
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : 'Connection failed'
-        reply.send({ ok: false, error: message })
-      }
-      return
-    }
+    if (providerId === 'custom') return sendStatusProbe(reply, () => customFetch('/v1/models'))
     const config = getCustomProviderConfig(providerId)
-    if (!config) {
-      reply.status(404).send({ error: `Provider not found: ${providerId}` })
-      return
-    }
-    const apiKey = getSetting(getCustomProviderApiKeySettingKey(providerId) || '')
-    try {
-      const res = await customFetchWithConfig(config.baseUrl, apiKey || '', '/v1/models', config.apiFormat)
-      if (!res.ok) {
-        reply.send({ ok: false, error: `HTTP ${res.status}` })
-        return
-      }
-      const data = await res.json() as { data?: unknown[] }
-      reply.send({ ok: true, model_count: data.data?.length || 0 })
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Connection failed'
-      reply.send({ ok: false, error: message })
-    }
+    if (!config) { reply.status(404).send({ error: `Provider not found: ${providerId}` }); return }
+    const apiKey = getSetting(getCustomProviderApiKeySettingKey(providerId) || '') || ''
+    return sendStatusProbe(reply, () => customFetchWithConfig(config.baseUrl, apiKey, '/v1/models', config.apiFormat))
   })
 
-  async function customFetch(path: string): Promise<Response> {
-    const { getCustomBaseUrl, getCustomProviderApiKey } = await import('../providers/llm/custom.js')
-    const baseUrl = getCustomBaseUrl()
-    if (!baseUrl) throw new Error('CUSTOM_BASE_URL_NOT_SET')
-    const apiKey = getCustomProviderApiKey()
-    return customFetchWithConfig(baseUrl, apiKey, path, 'openai')
-  }
-
-  async function customFetchWithConfig(baseUrl: string, apiKey: string, path: string, apiFormat: 'openai' | 'anthropic' = 'openai'): Promise<Response> {
-    const headers: Record<string, string> = {}
-    if (apiFormat === 'anthropic') {
-      if (apiKey) headers['x-api-key'] = apiKey
-      headers['anthropic-version'] = '2023-06-01'
-    } else if (apiKey) {
-      headers['Authorization'] = `Bearer ${apiKey}`
-    }
-    const normalizedBaseUrl = baseUrl.replace(/\/+$/, '').replace(/\/v1$/i, '')
-    return fetch(`${normalizedBaseUrl}${path}`, { headers, signal: AbortSignal.timeout(10_000) })
-  }
-
-  const CustomModelsPreviewBody = z.object({
-    baseUrl: z.string().min(1),
-    providerId: z.string().optional().nullable(),
-    apiKey: z.string().optional(),
-    apiFormat: z.enum(['openai', 'anthropic']).optional(),
-  })
-
-  api.get('/api/settings/custom/models', async (_request, reply) => {
-    try {
-      const res = await customFetch('/v1/models')
-      if (!res.ok) {
-        reply.send({ models: [] })
-        return
-      }
-      const data = await res.json() as { data?: Array<{ id: string }>; models?: Array<{ id: string } | string> }
-      const rawModels = data.data?.length ? data.data : (data.models || [])
-      const models = rawModels.map(item => {
-        if (typeof item === 'string') return { name: item }
-        return { name: item.id }
-      }).filter(m => !!m.name)
-      reply.send({ models })
-    } catch {
-      reply.send({ models: [] })
-    }
-  })
+  api.get('/api/settings/custom/models', (_req, reply) => sendOpenAIModelList(reply, () => customFetch('/v1/models'), true))
+  api.get('/api/settings/custom/status', (_req, reply) => sendStatusProbe(reply, () => customFetch('/v1/models')))
 
   api.post('/api/settings/custom/models/preview', { preHandler: [requireJson] }, async (request, reply) => {
     const body = parseOrBadRequest(CustomModelsPreviewBody, request.body, reply)
     if (!body) return
     const providerId = (body.providerId || '').trim()
-    const fallbackApiKey = providerId
-      ? getSetting(getCustomProviderApiKeySettingKey(providerId) || '')
-      : ''
+    const fallbackApiKey = providerId ? getSetting(getCustomProviderApiKeySettingKey(providerId) || '') : ''
     const apiKey = body.apiKey || fallbackApiKey || ''
-    try {
-      const res = await customFetchWithConfig(body.baseUrl, apiKey, '/v1/models', body.apiFormat || 'openai')
-      if (!res.ok) {
-        reply.send({ models: [] })
-        return
-      }
-      const data = await res.json() as { data?: Array<{ id: string }>; models?: Array<{ id: string } | string> }
-      const rawModels = data.data?.length ? data.data : (data.models || [])
-      const models = rawModels.map(item => {
-        if (typeof item === 'string') return { name: item }
-        return { name: item.id }
-      }).filter(m => !!m.name)
-      reply.send({ models })
-    } catch {
-      reply.send({ models: [] })
-    }
+    return sendOpenAIModelList(reply, () => customFetchWithConfig(body.baseUrl, apiKey, '/v1/models', body.apiFormat || 'openai'), true)
   })
 
-  api.get('/api/settings/custom/status', async (_request, reply) => {
-    try {
-      const res = await customFetch('/v1/models')
-      if (!res.ok) {
-        reply.send({ ok: false, error: `HTTP ${res.status}` })
-        return
-      }
-      const data = await res.json() as { data?: unknown[] }
-      reply.send({ ok: true, model_count: data.data?.length || 0 })
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Connection failed'
-      reply.send({ ok: false, error: message })
-    }
-  })
+  // --- Anthropic / Gemini / Google Translate / DeepL status endpoints ---
 
-  // --- Anthropic status endpoint ---
-
-  async function anthropicFetch(path: string): Promise<Response> {
-    const key = getSetting('api_key.anthropic') || ''
-    const baseUrl = (getSetting('anthropic.base_url') || 'https://api.anthropic.com')
-      .replace(/\/+$/, '')
-      .replace(/\/v1$/, '')
-    return fetch(`${baseUrl}${path}`, {
-      headers: {
-        'x-api-key': key,
-        'anthropic-version': '2023-06-01',
-      },
-      signal: AbortSignal.timeout(10_000),
-    })
-  }
-
-  function isLikelyAnthropicApiKey(apiKey: string): boolean {
-    return /^sk-ant-[A-Za-z0-9_-]{10,}$/.test(apiKey)
-  }
-
-  api.get('/api/settings/anthropic/status', async (_request, reply) => {
+  api.get('/api/settings/anthropic/status', async (_req, reply) => {
     const key = getSetting('api_key.anthropic')
-    if (!key) {
-      reply.send({ ok: false, error: 'API key not configured' })
-      return
-    }
-    if (!isLikelyAnthropicApiKey(key)) {
-      reply.send({ ok: false, error: 'Invalid Anthropic API key format' })
-      return
-    }
-    try {
-      const res = await anthropicFetch('/v1/models')
-      if (!res.ok) {
-        reply.send({ ok: false, error: `HTTP ${res.status}` })
-        return
-      }
+    if (!key) { reply.send({ ok: false, error: 'API key not configured' }); return }
+    if (!/^sk-ant-[A-Za-z0-9_-]{10,}$/.test(key)) { reply.send({ ok: false, error: 'Invalid Anthropic API key format' }); return }
+    const baseUrl = getSetting('anthropic.base_url') || 'https://api.anthropic.com'
+    return sendStatusProbe(reply, () => customFetchWithConfig(baseUrl, key, '/v1/models', 'anthropic'), async (res) => {
       const data = await res.json() as { data?: unknown[] }
-      if (!Array.isArray(data.data)) {
-        reply.send({ ok: false, error: 'Unexpected Anthropic response format' })
-        return
-      }
-      reply.send({ ok: true, model_count: data.data?.length || 0 })
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Connection failed'
-      reply.send({ ok: false, error: message })
-    }
-  })
-
-  // --- OpenAI status endpoint ---
-
-  async function openaiFetch(path: string): Promise<Response> {
-    const { getOpenAIBaseUrl } = await import('../providers/llm/openai.js')
-    const apiKey = getSetting('api_key.openai') || ''
-    const baseUrl = getOpenAIBaseUrl().replace(/\/+$/, '').replace(/\/v1$/, '')
-    const headers: Record<string, string> = {}
-    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
-    return fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(10_000) })
-  }
-
-  api.get('/api/settings/openai/status', async (_request, reply) => {
-    try {
-      const res = await openaiFetch('/v1/models')
-      if (!res.ok) {
-        reply.send({ ok: false, error: `HTTP ${res.status}` })
-        return
-      }
-      const data = await res.json() as { data?: unknown[] }
-      reply.send({ ok: true, model_count: data.data?.length || 0 })
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Connection failed'
-      reply.send({ ok: false, error: message })
-    }
-  })
-
-  // --- Gemini status endpoint ---
-
-  async function geminiFetch(path: string): Promise<Response> {
-    const key = getSetting('api_key.gemini') || ''
-    const baseUrl = (getSetting('gemini.base_url') || 'https://generativelanguage.googleapis.com')
-      .replace(/\/+$/, '')
-      .replace(/\/v1beta$/, '')
-      .replace(/\/v1$/, '')
-    const url = new URL(`${baseUrl}${path}`)
-    url.searchParams.set('key', key)
-    return fetch(url, { signal: AbortSignal.timeout(10_000) })
-  }
-
-  api.get('/api/settings/gemini/status', async (_request, reply) => {
-    const key = getSetting('api_key.gemini')
-    if (!key) {
-      reply.send({ ok: false, error: 'API key not configured' })
-      return
-    }
-    try {
-      const res = await geminiFetch('/v1beta/models')
-      if (!res.ok) {
-        reply.send({ ok: false, error: `HTTP ${res.status}` })
-        return
-      }
-      const data = await res.json() as { models?: unknown[] }
-      reply.send({ ok: true, model_count: data.models?.length || 0 })
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Connection failed'
-      reply.send({ ok: false, error: message })
-    }
-  })
-
-  // --- Google Translate status endpoint ---
-
-  async function googleTranslateFetch(path: string): Promise<Response> {
-    const key = getSetting('api_key.google_translate') || ''
-    const url = new URL(`https://translation.googleapis.com${path}`)
-    url.searchParams.set('key', key)
-    return fetch(url, { signal: AbortSignal.timeout(10_000) })
-  }
-
-  api.get('/api/settings/google-translate/status', async (_request, reply) => {
-    const key = getSetting('api_key.google_translate')
-    if (!key) {
-      reply.send({ ok: false, error: 'API key not configured' })
-      return
-    }
-    try {
-      const res = await googleTranslateFetch('/language/translate/v2/languages')
-      if (!res.ok) {
-        reply.send({ ok: false, error: `HTTP ${res.status}` })
-        return
-      }
-      const data = await res.json() as { data?: { languages?: unknown[] } }
-      reply.send({ ok: true, language_count: data.data?.languages?.length || 0 })
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Connection failed'
-      reply.send({ ok: false, error: message })
-    }
-  })
-
-  // --- DeepL status endpoint ---
-
-  async function deeplFetch(path: string): Promise<Response> {
-    const key = getSetting('api_key.deepl') || ''
-    const baseUrl = key.endsWith(':fx') ? 'https://api-free.deepl.com' : 'https://api.deepl.com'
-    return fetch(`${baseUrl}${path}`, {
-      headers: { Authorization: `DeepL-Auth-Key ${key}` },
-      signal: AbortSignal.timeout(10_000),
+      return Array.isArray(data.data)
+        ? { ok: true, model_count: data.data.length }
+        : { ok: false, error: 'Unexpected Anthropic response format' }
     })
-  }
+  })
 
-  api.get('/api/settings/deepl/status', async (_request, reply) => {
+  api.get('/api/settings/gemini/status', async (_req, reply) => {
+    const key = getSetting('api_key.gemini')
+    if (!key) { reply.send({ ok: false, error: 'API key not configured' }); return }
+    const baseUrl = (getSetting('gemini.base_url') || 'https://generativelanguage.googleapis.com')
+      .replace(/\/+$/, '').replace(/\/v1beta$/, '').replace(/\/v1$/, '')
+    const url = new URL(`${baseUrl}/v1beta/models`)
+    url.searchParams.set('key', key)
+    return sendStatusProbe(reply, () => fetch(url, { signal: AbortSignal.timeout(10_000) }), async (res) => {
+      const data = await res.json() as { models?: unknown[] }
+      return { ok: true, model_count: data.models?.length || 0 }
+    })
+  })
+
+  api.get('/api/settings/google-translate/status', async (_req, reply) => {
+    const key = getSetting('api_key.google_translate')
+    if (!key) { reply.send({ ok: false, error: 'API key not configured' }); return }
+    const url = new URL('https://translation.googleapis.com/language/translate/v2/languages')
+    url.searchParams.set('key', key)
+    return sendStatusProbe(reply, () => fetch(url, { signal: AbortSignal.timeout(10_000) }), async (res) => {
+      const data = await res.json() as { data?: { languages?: unknown[] } }
+      return { ok: true, language_count: data.data?.languages?.length || 0 }
+    })
+  })
+
+  api.get('/api/settings/deepl/status', async (_req, reply) => {
     const key = getSetting('api_key.deepl')
-    if (!key) {
-      reply.send({ ok: false, error: 'API key not configured' })
-      return
-    }
-    try {
-      const res = await deeplFetch('/v2/usage')
-      if (!res.ok) {
-        reply.send({ ok: false, error: `HTTP ${res.status}` })
-        return
-      }
-      reply.send({ ok: true })
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Connection failed'
-      reply.send({ ok: false, error: message })
-    }
+    if (!key) { reply.send({ ok: false, error: 'API key not configured' }); return }
+    const baseUrl = key.endsWith(':fx') ? 'https://api-free.deepl.com' : 'https://api.deepl.com'
+    return sendStatusProbe(
+      reply,
+      () => fetch(`${baseUrl}/v2/usage`, { headers: { Authorization: `DeepL-Auth-Key ${key}` }, signal: AbortSignal.timeout(10_000) }),
+      async () => ({ ok: true }),
+    )
   })
 }

@@ -6,10 +6,6 @@ import { ActionChip } from '../ui/action-chip'
 import { fetcher } from '../../lib/fetcher'
 import { useI18n } from '../../lib/i18n'
 
-interface ChatInlineProps {
-  articleId: number
-}
-
 export function useChatInline(articleId: number) {
   const [open, setOpen] = useState(false)
 
@@ -44,21 +40,5 @@ export function ChatInlinePanel({ articleId, onClose }: { articleId: number; onC
     <div className="mt-2 mb-6">
       <ChatPanel variant="inline" articleId={articleId} onClose={onClose} />
     </div>
-  )
-}
-
-/** @deprecated Use useChatInline + ChatInlineTrigger + ChatInlinePanel instead */
-export function ChatInline({ articleId }: ChatInlineProps) {
-  const chat = useChatInline(articleId)
-
-  return (
-    <>
-      <ChatInlineTrigger active={chat.open} onToggle={chat.toggle} />
-      {chat.open && (
-        <div className="basis-full mt-2">
-          <ChatPanel variant="inline" articleId={articleId} onClose={chat.close} />
-        </div>
-      )}
-    </>
   )
 }

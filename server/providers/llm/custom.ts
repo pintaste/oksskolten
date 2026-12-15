@@ -2,6 +2,7 @@ import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
 import { getSetting } from '../../db.js'
 import type { LLMProvider, LLMMessageParams, LLMStreamResult } from './provider.js'
+import { createOpenAIMessage, streamOpenAIMessage } from './openai-compat.js'
 
 export type CustomApiFormat = 'openai' | 'anthropic'
 
@@ -98,7 +99,7 @@ function parseCustomProviders(raw: string | null | undefined): StoredCustomProvi
   }
 }
 
-function getStoredRawProviders(): StoredCustomProvider[] {
+export function getStoredRawProviders(): StoredCustomProvider[] {
   return parseCustomProviders(getSetting(PROVIDER_LIST_KEY))
 }
 
@@ -222,29 +223,11 @@ function getCustomProviderConfigOrThrow(providerId: string): StoredCustomProvide
   return provider
 }
 
-function toOpenAIMessages(params: LLMMessageParams): OpenAI.ChatCompletionMessageParam[] {
-  const messages: OpenAI.ChatCompletionMessageParam[] = []
-  if (params.systemInstruction) {
-    messages.push({ role: 'system', content: params.systemInstruction })
-  }
-  for (const m of params.messages) {
-    messages.push({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content,
-    })
-  }
-  return messages
-}
-
 function toAnthropicMessages(params: LLMMessageParams): Array<{ role: 'user' | 'assistant'; content: string }> {
-  const messages: Array<{ role: 'user' | 'assistant'; content: string }> = []
-  for (const m of params.messages) {
-    messages.push({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content,
-    })
-  }
-  return messages
+  return params.messages.map(m => ({
+    role: m.role === 'assistant' ? 'assistant' : 'user',
+    content: m.content,
+  }))
 }
 
 function createCustomProvider(name: string, providerId: string): LLMProvider {
@@ -275,20 +258,7 @@ function createCustomProvider(name: string, providerId: string): LLMProvider {
           outputTokens: response.usage.output_tokens,
         }
       }
-
-      const client = getCustomClient(providerId)
-      const response = await client.chat.completions.create({
-        model: params.model,
-        max_completion_tokens: params.maxTokens,
-        messages: toOpenAIMessages(params),
-      })
-
-      const text = response.choices[0]?.message?.content ?? ''
-      return {
-        text,
-        inputTokens: response.usage?.prompt_tokens ?? 0,
-        outputTokens: response.usage?.completion_tokens ?? 0,
-      }
+      return createOpenAIMessage(getCustomClient(providerId), params)
     },
     async streamMessage(params: LLMMessageParams, onText: (delta: string) => void): Promise<LLMStreamResult> {
       const provider = getCustomProviderConfigOrThrow(providerId)
@@ -300,10 +270,7 @@ function createCustomProvider(name: string, providerId: string): LLMProvider {
           ...(params.systemInstruction ? { system: params.systemInstruction } : {}),
           messages: toAnthropicMessages(params),
         })
-
-        stream.on('text', delta => {
-          onText(delta)
-        })
+        stream.on('text', delta => { onText(delta) })
         const finalMessage = await stream.finalMessage()
         const block = finalMessage.content[0]
         if (block.type !== 'text') {
@@ -315,33 +282,7 @@ function createCustomProvider(name: string, providerId: string): LLMProvider {
           outputTokens: finalMessage.usage.output_tokens,
         }
       }
-
-      const client = getCustomClient(providerId)
-      const stream = await client.chat.completions.create({
-        model: params.model,
-        max_completion_tokens: params.maxTokens,
-        messages: toOpenAIMessages(params),
-        stream: true,
-        stream_options: { include_usage: true },
-      })
-
-      let fullText = ''
-      let inputTokens = 0
-      let outputTokens = 0
-
-      for await (const chunk of stream) {
-        const delta = chunk.choices[0]?.delta?.content ?? ''
-        if (delta) {
-          fullText += delta
-          onText(delta)
-        }
-        if (chunk.usage) {
-          inputTokens = chunk.usage.prompt_tokens ?? inputTokens
-          outputTokens = chunk.usage.completion_tokens ?? outputTokens
-        }
-      }
-
-      return { text: fullText, inputTokens, outputTokens }
+      return streamOpenAIMessage(getCustomClient(providerId), params, onText)
     },
   }
 }

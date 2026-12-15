@@ -5,12 +5,8 @@ import { PROVIDER_LABELS, LLM_API_PROVIDERS, TRANSLATE_SERVICE_PROVIDERS } from 
 import { isMessageKey } from '../../../lib/i18n'
 import type { TFunc, StoredCustomProvider } from './providers/shared'
 import { ApiProviderCard } from './providers/api-provider-card'
-import { AnthropicCard } from './providers/anthropic-card'
 import { ClaudeCodeCard } from './providers/claude-code-card'
 import { OllamaCard } from './providers/ollama-card'
-import { VllmCard } from './providers/vllm-card'
-import { DeepSeekCard } from './providers/deepseek-card'
-import { MimoCard } from './providers/mimo-card'
 import { CustomCard, CustomProviderCard } from './providers/custom-card'
 
 const HIDEABLE_LLM_PROVIDERS = new Set([
@@ -55,7 +51,7 @@ export function ProviderConfigSection({ t, hiddenProviders, setHiddenProvider }:
 
         {/* LLM providers */}
         <div className="grid grid-cols-1 gap-2.5 items-start">
-          {LLM_API_PROVIDERS.filter(p => p !== 'deepseek' && p !== 'mimo' && p !== 'anthropic').map(provider => (
+          {LLM_API_PROVIDERS.map(provider => (
             !hiddenProviderSet.has(provider) && (
               <ApiProviderCard
                 key={provider}
@@ -66,15 +62,6 @@ export function ProviderConfigSection({ t, hiddenProviders, setHiddenProvider }:
               />
             )
           ))}
-          {!hiddenProviderSet.has('anthropic') && (
-            <AnthropicCard t={t} onHideProvider={handleHideProvider} isHidable={HIDEABLE_LLM_PROVIDERS.has('anthropic')} />
-          )}
-          {!hiddenProviderSet.has('deepseek') && (
-            <DeepSeekCard t={t} onHideProvider={handleHideProvider} isHidable={HIDEABLE_LLM_PROVIDERS.has('deepseek')} />
-          )}
-          {!hiddenProviderSet.has('mimo') && (
-            <MimoCard t={t} onHideProvider={handleHideProvider} isHidable={HIDEABLE_LLM_PROVIDERS.has('mimo')} />
-          )}
           {!hiddenProviderSet.has('claude-code') && (
             <ClaudeCodeCard t={t} onHideProvider={handleHideProvider} isHidable={HIDEABLE_LLM_PROVIDERS.has('claude-code')} />
           )}
@@ -82,7 +69,7 @@ export function ProviderConfigSection({ t, hiddenProviders, setHiddenProvider }:
             <OllamaCard t={t} onHideProvider={handleHideProvider} isHidable={HIDEABLE_LLM_PROVIDERS.has('ollama')} />
           )}
           {!hiddenProviderSet.has('vllm') && (
-            <VllmCard t={t} onHideProvider={handleHideProvider} isHidable={HIDEABLE_LLM_PROVIDERS.has('vllm')} />
+            <ApiProviderCard provider="vllm" t={t} onHideProvider={handleHideProvider} isHidable={HIDEABLE_LLM_PROVIDERS.has('vllm')} />
           )}
           {customProviders.map(provider => (
             <CustomProviderCard

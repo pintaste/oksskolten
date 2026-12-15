@@ -139,11 +139,6 @@ export function getModelValues(provider: string): string[] {
   return groups.flatMap(g => g.models.map(m => m.value))
 }
 
-/** Get all model value strings across all providers */
-export function getAllModelValues(): string[] {
-  return Object.keys(MODELS_BY_PROVIDER).flatMap(getModelValues)
-}
-
 /** Get short display label for a model (e.g. "Haiku 4.5") */
 export function getModelLabel(model: string): string | undefined {
   for (const groups of Object.values(MODELS_BY_PROVIDER)) {

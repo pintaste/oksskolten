@@ -167,15 +167,20 @@ export function TaskModelSection({ settings, t, hiddenProviders }: { settings: S
     }
   }, [hiddenProviderSet, setChatProvider, setSummaryProvider, setTranslateProvider, settings.chatProvider, settings.summaryProvider, settings.translateProvider])
 
+  const makeSetProvider = (setP: (v: string) => void, setM: (v: string) => void) => (v: string) => {
+    setP(v)
+    if (v !== 'ollama' && v !== 'vllm' && v !== 'mimo' && v !== 'custom' && !v.startsWith('custom-')) {
+      setM(DEFAULT_MODELS[v] || DEFAULT_MODELS.anthropic)
+    } else {
+      setM('')
+    }
+  }
+
   const tasks: TaskConfig[] = [
     {
       labelKey: 'integration.task.chat',
       providerValue: settings.chatProvider || '',
-          setProvider: (v) => {
-            settings.setChatProvider(v)
-            if (v !== 'ollama' && v !== 'vllm' && v !== 'mimo' && v !== 'custom' && !v.startsWith('custom-')) settings.setChatModel(DEFAULT_MODELS[v] || DEFAULT_MODELS.anthropic)
-            else settings.setChatModel('')
-          },
+      setProvider: makeSetProvider(settings.setChatProvider, settings.setChatModel),
       modelValue: settings.chatModel || '',
       setModel: settings.setChatModel,
       defaultModel: 'claude-haiku-4-5-20251001',
@@ -183,11 +188,7 @@ export function TaskModelSection({ settings, t, hiddenProviders }: { settings: S
     {
       labelKey: 'integration.task.summary',
       providerValue: settings.summaryProvider || '',
-      setProvider: (v) => {
-        settings.setSummaryProvider(v)
-        if (v !== 'ollama' && v !== 'vllm' && v !== 'mimo' && v !== 'custom' && !v.startsWith('custom-')) settings.setSummaryModel(DEFAULT_MODELS[v] || DEFAULT_MODELS.anthropic)
-        else settings.setSummaryModel('')
-      },
+      setProvider: makeSetProvider(settings.setSummaryProvider, settings.setSummaryModel),
       modelValue: settings.summaryModel || '',
       setModel: settings.setSummaryModel,
       defaultModel: 'claude-haiku-4-5-20251001',
@@ -202,11 +203,7 @@ export function TaskModelSection({ settings, t, hiddenProviders }: { settings: S
     {
       labelKey: 'integration.task.translate',
       providerValue: settings.translateProvider || '',
-      setProvider: (v) => {
-        settings.setTranslateProvider(v)
-        if (v !== 'ollama' && v !== 'vllm' && v !== 'mimo' && v !== 'custom' && !v.startsWith('custom-')) settings.setTranslateModel(DEFAULT_MODELS[v] || DEFAULT_MODELS.anthropic)
-        else settings.setTranslateModel('')
-      },
+      setProvider: makeSetProvider(settings.setTranslateProvider, settings.setTranslateModel),
       modelValue: settings.translateModel || '',
       setModel: settings.setTranslateModel,
       defaultModel: 'claude-sonnet-4-6',
@@ -599,6 +596,8 @@ function ModeSelect({
   )
 }
 
+const SELECT_TRIGGER_CLASS = 'h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent'
+
 function ProviderSelectField({
   providers,
   selected,
@@ -620,38 +619,18 @@ function ProviderSelectField({
 }) {
   const selectedValue = providers.includes(selected) ? selected : ''
   const showNotice = !!showMissingNotice && !providers.includes(selected)
-  const placeholderText = showNotice || !providers.length
+  const isEmptyOrNotice = providers.length === 0 || showNotice
+  const placeholderText = isEmptyOrNotice
     ? (emptyPlaceholder || t('chat.apiKeyNotSet'))
     : t('integration.selectProviderFirst')
 
-  if (providers.length === 0 || showNotice) {
-    return (
-      <Select value={selectedValue || undefined} onValueChange={onSelect} disabled={providers.length === 0}>
-        <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-          <SelectValue placeholder={placeholderText} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {providers.map(p => {
-              const isConfigured = !!configuredKeys[p]
-              const isSelected = p === selected
-              const labelKey = PROVIDER_LABELS[p]
-              const label = customProviderNames?.[p] ?? (labelKey && isMessageKey(labelKey) ? t(labelKey) : p)
-              return (
-                <SelectItem key={p} value={p} disabled={!isConfigured && !isSelected}>
-                  {label}
-                </SelectItem>
-              )
-            })}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    )
-  }
-
   return (
-    <Select value={selectedValue} onValueChange={onSelect}>
-      <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
+    <Select
+      value={isEmptyOrNotice ? (selectedValue || undefined) : selectedValue}
+      onValueChange={onSelect}
+      disabled={providers.length === 0}
+    >
+      <SelectTrigger className={SELECT_TRIGGER_CLASS}>
         <SelectValue placeholder={placeholderText} />
       </SelectTrigger>
       <SelectContent>
@@ -772,40 +751,26 @@ function ModelSelect({
     setModel(availableModelValues[0])
   }, [availableModelValues, modelValue, provider, setModel])
 
-  if (!provider) {
-    return (
-      <Select disabled>
-        <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-          <SelectValue placeholder={t('integration.selectProviderFirst')} />
-        </SelectTrigger>
-        <SelectContent />
-      </Select>
-    )
-  }
+  const renderDisabledSelect = (placeholder: string) => (
+    <Select disabled>
+      <SelectTrigger className={SELECT_TRIGGER_CLASS}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent />
+    </Select>
+  )
 
-  if (provider === 'ollama') {
-    const models = ollamaModels?.models || []
-    if (models.length === 0) {
-      return (
-        <Select disabled>
-          <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-            <SelectValue placeholder={t('ollama.noModels')} />
-          </SelectTrigger>
-          <SelectContent />
-        </Select>
-      )
-    }
+  const renderFlatSelect = (items: Array<{ value: string; label: string }>, emptyPlaceholder: string) => {
+    if (items.length === 0) return renderDisabledSelect(emptyPlaceholder)
     return (
       <Select value={modelValue || undefined} onValueChange={setModel}>
-        <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
+        <SelectTrigger className={SELECT_TRIGGER_CLASS}>
           <SelectValue placeholder={t('integration.selectModel')} />
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
-            {models.map(m => (
-              <SelectItem key={m.name} value={m.name}>
-                {m.name}{m.parameter_size ? ` (${m.parameter_size})` : ''}
-              </SelectItem>
+            {items.map(item => (
+              <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
             ))}
           </SelectGroup>
         </SelectContent>
@@ -813,180 +778,13 @@ function ModelSelect({
     )
   }
 
-  if (provider === 'vllm') {
-    const models = vllmModels?.models || []
-    if (models.length === 0) {
-      return (
-        <Select disabled>
-          <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-            <SelectValue placeholder={t('vllm.noModels')} />
-          </SelectTrigger>
-          <SelectContent />
-        </Select>
-      )
-    }
-    return (
-      <Select value={modelValue || undefined} onValueChange={setModel}>
-        <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-          <SelectValue placeholder={t('integration.selectModel')} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {models.map(m => (
-              <SelectItem key={m.name} value={m.name}>
-                {m.name}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    )
-  }
-
-  if (provider === 'deepseek') {
-    const models = deepseekModels?.models || []
-    if (models.length === 0) {
-      // Fallback to static DEEPSEEK_MODELS when no dynamic models
-      return (
-        <Select value={modelValue || undefined} onValueChange={setModel}>
-          <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-            <SelectValue placeholder={t('integration.selectModel')} />
-          </SelectTrigger>
-          <SelectContent>
-            {DEEPSEEK_MODELS.map(group => (
-              <SelectGroup key={group.group}>
-                <SelectLabel>{group.group}</SelectLabel>
-                {group.models.map(m => (
-                  <SelectItem key={m.value} value={m.value}>{m.label} ({m.value})</SelectItem>
-                ))}
-              </SelectGroup>
-            ))}
-          </SelectContent>
-        </Select>
-      )
-    }
-    return (
-      <Select value={modelValue || undefined} onValueChange={setModel}>
-        <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-          <SelectValue placeholder={t('integration.selectModel')} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {models.map(m => (
-              <SelectItem key={m.name} value={m.name}>
-                {m.name}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    )
-  }
-
-  if (provider === 'mimo') {
-    const models = mimoModels?.models || []
-    if (models.length === 0) {
-      return (
-        <Select disabled>
-          <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-            <SelectValue placeholder={t('mimo.noModels')} />
-          </SelectTrigger>
-          <SelectContent />
-        </Select>
-      )
-    }
-    return (
-      <Select value={modelValue || undefined} onValueChange={setModel}>
-        <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-          <SelectValue placeholder={t('integration.selectModel')} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {models.map(m => (
-              <SelectItem key={m.name} value={m.name}>
-                {m.name}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    )
-  }
-
-  if (isCustomProvider) {
-    if (customProviderModels === undefined) {
-      return (
-        <Select disabled>
-          <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-            <SelectValue placeholder={t('integration.selectModel')} />
-          </SelectTrigger>
-          <SelectContent />
-        </Select>
-      )
-    }
-
-    if (customProviderModels.length === 0) {
-      return (
-        <Select disabled>
-          <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-            <SelectValue placeholder={t('custom.noModels')} />
-          </SelectTrigger>
-          <SelectContent />
-        </Select>
-      )
-    }
-    return (
-      <Select value={modelValue || undefined} onValueChange={setModel}>
-        <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-          <SelectValue placeholder={t('integration.selectModel')} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {customProviderModels.map(model => (
-              <SelectItem key={model} value={model}>{model}</SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    )
-  }
-
-  if (provider === 'custom') {
-    if (savedCustomModels.length === 0) {
-      return (
-        <Select disabled>
-          <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-            <SelectValue placeholder={t('custom.noModels')} />
-          </SelectTrigger>
-          <SelectContent />
-        </Select>
-      )
-    }
-    return (
-      <Select value={modelValue || undefined} onValueChange={setModel}>
-        <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
-          <SelectValue placeholder={t('integration.selectModel')} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {savedCustomModels.map(model => (
-              <SelectItem key={model} value={model}>
-                {model}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    )
-  }
-
-  return (
+  const renderGroupedSelect = (groups: ModelGroup[]) => (
     <Select value={modelValue || undefined} onValueChange={setModel}>
-      <SelectTrigger className="h-7 w-full rounded-md border-transparent bg-bg-subtle px-2.5 text-xs font-medium hover:bg-hover focus:border-accent">
+      <SelectTrigger className={SELECT_TRIGGER_CLASS}>
         <SelectValue placeholder={t('integration.selectModel')} />
       </SelectTrigger>
       <SelectContent>
-        {getModelGroups(provider).map(group => (
+        {groups.map(group => (
           <SelectGroup key={group.group}>
             <SelectLabel>{group.group}</SelectLabel>
             {group.models.map(m => (
@@ -997,4 +795,32 @@ function ModelSelect({
       </SelectContent>
     </Select>
   )
+
+  if (!provider) return renderDisabledSelect(t('integration.selectProviderFirst'))
+  if (provider === 'ollama') {
+    return renderFlatSelect(
+      (ollamaModels?.models || []).map(m => ({ value: m.name, label: m.parameter_size ? `${m.name} (${m.parameter_size})` : m.name })),
+      t('ollama.noModels'),
+    )
+  }
+  if (provider === 'vllm') {
+    return renderFlatSelect((vllmModels?.models || []).map(m => ({ value: m.name, label: m.name })), t('vllm.noModels'))
+  }
+  if (provider === 'deepseek') {
+    const models = deepseekModels?.models || []
+    return models.length === 0
+      ? renderGroupedSelect(DEEPSEEK_MODELS)
+      : renderFlatSelect(models.map(m => ({ value: m.name, label: m.name })), t('integration.selectModel'))
+  }
+  if (provider === 'mimo') {
+    return renderFlatSelect((mimoModels?.models || []).map(m => ({ value: m.name, label: m.name })), t('mimo.noModels'))
+  }
+  if (isCustomProvider) {
+    if (customProviderModels === undefined) return renderDisabledSelect(t('integration.selectModel'))
+    return renderFlatSelect(customProviderModels.map(m => ({ value: m, label: m })), t('custom.noModels'))
+  }
+  if (provider === 'custom') {
+    return renderFlatSelect(savedCustomModels.map(m => ({ value: m, label: m })), t('custom.noModels'))
+  }
+  return renderGroupedSelect(getModelGroups(provider))
 }
